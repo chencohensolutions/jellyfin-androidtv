@@ -49,6 +49,7 @@ import org.jellyfin.androidtv.ui.search.SearchFragmentDelegate
 import org.jellyfin.androidtv.ui.search.SearchRepository
 import org.jellyfin.androidtv.ui.search.SearchRepositoryImpl
 import org.jellyfin.androidtv.ui.search.SearchViewModel
+import org.jellyfin.androidtv.ui.torrents.TorrentDownloadsRepository
 import org.jellyfin.androidtv.ui.torrents.TorrentServerApi
 import org.jellyfin.androidtv.ui.torrents.TorrentsViewModel
 import org.jellyfin.androidtv.ui.settings.compat.SettingsViewModel
@@ -151,6 +152,7 @@ val appModule = module {
 	single<NavigationRepository> { NavigationRepositoryImpl(Destinations.home) }
 	single<SearchRepository> { SearchRepositoryImpl(get()) }
 	single { TorrentServerApi(get()) }
+	single { TorrentDownloadsRepository(get()) }
 	single<MediaSegmentRepository> { MediaSegmentRepositoryImpl(get(), get()) }
 	single<ExternalAppRepository> { ExternalAppRepository(get(), getAll(), get<DefaultExternalPlayerApi>()) }
 

@@ -9,20 +9,28 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -31,6 +39,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,19 +50,28 @@ import org.jellyfin.androidtv.ui.base.CircularProgressIndicator
 import org.jellyfin.androidtv.ui.base.JellyfinTheme
 import org.jellyfin.androidtv.ui.base.Text
 import org.jellyfin.androidtv.ui.base.button.Button
+import org.jellyfin.androidtv.ui.base.button.ButtonDefaults
 import org.jellyfin.androidtv.ui.composable.AsyncImage
 import org.jellyfin.androidtv.ui.shared.toolbar.MainToolbar
 import org.jellyfin.androidtv.ui.shared.toolbar.MainToolbarActiveButton
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import java.util.Locale
 
-/** Details for one movie: TMDB info and every torrent found for it, each with a Download button. */
+/**
+ * Item page for a movie or TV show: full TMDB details and every torrent found for it.
+ * Tag filters narrow the list; pick a version and press Download.
+ */
 class TorrentMovieFragment : Fragment() {
 	companion object {
 		const val EXTRA_KEY = "movie_key"
 	}
 
 	private val viewModel by viewModel<TorrentsViewModel>()
+
+	override fun onCreate(savedInstanceState: Bundle?) {
+		super.onCreate(savedInstanceState)
+		viewModel.showDetail(requireArguments().getString(EXTRA_KEY).orEmpty())
+	}
 
 	override fun onResume() {
 		super.onResume()
@@ -70,16 +88,15 @@ class TorrentMovieFragment : Fragment() {
 		container: ViewGroup?,
 		savedInstanceState: Bundle?,
 	) = content {
-		val key = remember { requireArguments().getString(EXTRA_KEY).orEmpty() }
 		val state by viewModel.state.collectAsState()
-		val movie = state.movies.firstOrNull { it.key == key }
+		val item = state.detail
 
 		Column(modifier = Modifier.fillMaxSize()) {
 			MainToolbar(MainToolbarActiveButton.Torrents)
 
 			when {
-				movie != null -> TorrentMovieDetails(
-					movie = movie,
+				item != null -> TorrentItemDetails(
+					item = item,
 					pendingDownloads = state.pendingDownloads,
 					error = state.error,
 					onDownload = viewModel::download,
@@ -90,32 +107,54 @@ class TorrentMovieFragment : Fragment() {
 					CircularProgressIndicator()
 				}
 
-				else -> TorrentMessage(state.error?.let { stringResource(R.string.torrents_error, it) } ?: stringResource(R.string.torrents_not_found))
+				else -> TorrentMessage(
+					state.error?.let { stringResource(R.string.torrents_error, it) } ?: stringResource(R.string.torrents_not_found),
+				)
 			}
 		}
 	}
 }
 
+/** A tag group the torrent list can be filtered by. */
+private enum class TagGroup { SEASON, RESOLUTION, SOURCE, HDR, CODEC }
+
+private fun TorrentDto.tag(group: TagGroup): String? = when (group) {
+	TagGroup.SEASON -> parsed.season.takeIf { it > 0 }?.let { "S%02d".format(Locale.US, it) }
+	TagGroup.RESOLUTION -> parsed.resolution
+	TagGroup.SOURCE -> parsed.source
+	TagGroup.HDR -> parsed.hdr?.takeIf { it.isNotBlank() } ?: "SDR"
+	TagGroup.CODEC -> parsed.codec
+}?.takeIf { it.isNotBlank() }
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TorrentMovieDetails(
-	movie: TorrentMovieDto,
+private fun TorrentItemDetails(
+	item: TorrentMovieDto,
 	pendingDownloads: Set<String>,
 	error: String?,
 	onDownload: (torrentId: String) -> Unit,
 	onCancel: (torrentId: String) -> Unit,
 ) {
-	val firstButton = remember { FocusRequester() }
-	LaunchedEffect(movie.key) { runCatching { firstButton.requestFocus() } }
+	val details = item.details
+	val firstFocus = remember { FocusRequester() }
+	// Selected tag per group; a torrent is shown when it matches every selected tag.
+	var selected by remember(item.key) { mutableStateOf(mapOf<TagGroup, String>()) }
+	val torrents = item.torrentList.filter { t -> selected.all { (group, value) -> t.tag(group) == value } }
+	val tagOptions = TagGroup.entries.associateWith { group ->
+		item.torrentList.mapNotNull { it.tag(group) }.distinct().sorted()
+	}.filterValues { it.size > 1 } // a filter with one option filters nothing
+
+	LaunchedEffect(item.key) { runCatching { firstFocus.requestFocus() } }
 
 	Box(modifier = Modifier.fillMaxSize()) {
-		movie.tmdb?.backdropUrl?.let { backdrop ->
+		item.tmdb?.backdropUrl?.let { backdrop ->
 			AsyncImage(
 				url = backdrop,
 				aspectRatio = 16f / 9f,
 				scaleType = ImageView.ScaleType.CENTER_CROP,
 				modifier = Modifier
 					.fillMaxSize()
-					.alpha(0.2f),
+					.alpha(0.18f),
 			)
 		}
 
@@ -123,16 +162,31 @@ private fun TorrentMovieDetails(
 			horizontalArrangement = Arrangement.spacedBy(32.dp),
 			modifier = Modifier
 				.fillMaxSize()
-				.padding(horizontal = 48.dp, vertical = 16.dp),
+				.padding(horizontal = 48.dp, vertical = 12.dp),
 		) {
-			Box(
-				modifier = Modifier
-					.width(220.dp)
-					.clip(RoundedCornerShape(6.dp))
-					.background(JellyfinTheme.colorScheme.surface),
+			Column(
+				verticalArrangement = Arrangement.spacedBy(12.dp),
+				modifier = Modifier.width(220.dp),
 			) {
-				if (movie.posterUrl != null) {
-					AsyncImage(url = movie.posterUrl, aspectRatio = 2f / 3f, modifier = Modifier.fillMaxWidth())
+				Box(
+					modifier = Modifier
+						.fillMaxWidth()
+						.clip(RoundedCornerShape(6.dp))
+						.background(JellyfinTheme.colorScheme.surface),
+				) {
+					if (item.posterUrl != null) {
+						AsyncImage(url = item.posterUrl, aspectRatio = 2f / 3f, modifier = Modifier.fillMaxWidth())
+					}
+				}
+				// Quick facts under the poster.
+				details?.directors?.takeIf { it.isNotEmpty() }?.let {
+					Fact(stringResource(if (item.isTv) R.string.torrents_created_by else R.string.torrents_director), it.joinToString(", "))
+				}
+				details?.releaseDate?.takeIf { it.isNotBlank() }?.let { Fact(stringResource(R.string.torrents_release_date), it) }
+				details?.status?.takeIf { it.isNotBlank() && item.isTv }?.let { Fact(stringResource(R.string.torrents_status), it) }
+				details?.countries?.takeIf { it.isNotEmpty() }?.let { Fact(stringResource(R.string.torrents_country), it.joinToString(", ")) }
+				details?.originalLanguage?.takeIf { it.isNotBlank() }?.let {
+					Fact(stringResource(R.string.torrents_language), Locale.forLanguageTag(it).getDisplayLanguage(Locale.getDefault()).ifBlank { it })
 				}
 			}
 
@@ -144,43 +198,141 @@ private fun TorrentMovieDetails(
 					.focusRestorer()
 					.focusGroup(),
 			) {
-				item {
+				item(key = "header") {
 					Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-						val title = if (movie.year > 0) "${movie.displayTitle} (${movie.year})" else movie.displayTitle
+						val title = if (item.year > 0) "${item.displayTitle} (${item.year})" else item.displayTitle
 						Text(title, fontSize = 28.sp)
-						movie.tmdb?.rating?.takeIf { it > 0 }?.let {
-							Text(
-								text = String.format(Locale.US, "★ %.1f", it),
-								fontSize = 15.sp,
-								color = JellyfinTheme.colorScheme.listCaption,
-							)
+						details?.tagline?.takeIf { it.isNotBlank() }?.let {
+							Text(it, fontSize = 15.sp, color = JellyfinTheme.colorScheme.listCaption)
 						}
-						movie.tmdb?.overview?.takeIf { it.isNotBlank() }?.let {
-							Text(it, fontSize = 15.sp, maxLines = 6, overflow = TextOverflow.Ellipsis)
+						Text(
+							text = infoLine(item, details),
+							fontSize = 14.sp,
+							color = JellyfinTheme.colorScheme.listCaption,
+						)
+						(details?.overview ?: item.tmdb?.overview)?.takeIf { it.isNotBlank() }?.let {
+							Text(it, fontSize = 15.sp, maxLines = 8, overflow = TextOverflow.Ellipsis)
 						}
 						error?.let {
 							Text(stringResource(R.string.torrents_error, it), fontSize = 13.sp, color = JellyfinTheme.colorScheme.recording)
 						}
-						Text(
-							text = stringResource(R.string.torrents_found, movie.torrentList.size),
-							fontSize = 18.sp,
-							modifier = Modifier.padding(top = 12.dp),
-						)
 					}
 				}
 
-				itemsIndexed(movie.torrentList, key = { _, t -> t.id }) { index, torrent ->
+				details?.cast?.takeIf { it.isNotEmpty() }?.let { cast ->
+					item(key = "cast") {
+						Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+							Text(stringResource(R.string.torrents_cast), fontSize = 18.sp)
+							LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+								items(cast) { person -> CastMember(person) }
+							}
+						}
+					}
+				}
+
+				item(key = "torrents-title") {
+					Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+						Text(stringResource(R.string.torrents_versions, torrents.size, item.torrentList.size), fontSize = 18.sp)
+						tagOptions.forEach { (group, values) ->
+							FlowRow(
+								horizontalArrangement = Arrangement.spacedBy(8.dp),
+								verticalArrangement = Arrangement.spacedBy(8.dp),
+							) {
+								values.forEach { value ->
+									val isSelected = selected[group] == value
+									TagChip(
+										text = value,
+										selected = isSelected,
+										onClick = { selected = if (isSelected) selected - group else selected + (group to value) },
+									)
+								}
+							}
+						}
+					}
+				}
+
+				itemsIndexed(torrents, key = { _, t -> t.id }) { index, torrent ->
 					TorrentRow(
 						torrent = torrent,
-						download = movie.downloadFor(torrent.id),
+						download = item.downloadFor(torrent.id),
 						pending = torrent.id in pendingDownloads,
 						onDownload = { onDownload(torrent.id) },
 						onCancel = { onCancel(torrent.id) },
-						buttonModifier = if (index == 0) Modifier.focusRequester(firstButton) else Modifier,
+						buttonModifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
 					)
 				}
 			}
 		}
+	}
+}
+
+@Composable
+private fun infoLine(item: TorrentMovieDto, details: DetailsDto?): String {
+	val parts = mutableListOf<String>()
+	parts += stringResource(if (item.isTv) R.string.torrents_tv_show else R.string.torrents_movie)
+	val rating = details?.rating?.takeIf { it > 0 } ?: item.tmdb?.rating?.takeIf { it > 0 }
+	rating?.let { parts += String.format(Locale.US, "★ %.1f", it) }
+	details?.genres?.takeIf { it.isNotEmpty() }?.let { parts += it.joinToString(", ") }
+	details?.runtimeMinutes?.takeIf { it > 0 }?.let { parts += "${it / 60}h ${it % 60}m".removePrefix("0h ") }
+	if (item.isTv && details != null && details.seasons > 0) {
+		parts += stringResource(R.string.torrents_seasons_episodes, details.seasons, details.episodes)
+	}
+	return parts.joinToString(" · ")
+}
+
+@Composable
+private fun Fact(label: String, value: String) {
+	Column {
+		Text(label, fontSize = 12.sp, color = JellyfinTheme.colorScheme.listOverline)
+		Text(value, fontSize = 14.sp)
+	}
+}
+
+@Composable
+private fun CastMember(person: PersonDto) {
+	Column(
+		horizontalAlignment = Alignment.CenterHorizontally,
+		modifier = Modifier.width(90.dp),
+	) {
+		Box(
+			modifier = Modifier
+				.size(72.dp)
+				.clip(CircleShape)
+				.background(JellyfinTheme.colorScheme.surface),
+		) {
+			person.profileUrl?.let {
+				AsyncImage(url = it, aspectRatio = 1f, scaleType = ImageView.ScaleType.CENTER_CROP, modifier = Modifier.fillMaxSize())
+			}
+		}
+		Text(person.name, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+		person.character?.takeIf { it.isNotBlank() }?.let {
+			Text(
+				it,
+				fontSize = 11.sp,
+				maxLines = 1,
+				overflow = TextOverflow.Ellipsis,
+				textAlign = TextAlign.Center,
+				color = JellyfinTheme.colorScheme.listCaption,
+			)
+		}
+	}
+}
+
+@Composable
+private fun TagChip(text: String, selected: Boolean, onClick: () -> Unit) {
+	Button(
+		onClick = onClick,
+		colors = if (selected) {
+			ButtonDefaults.colors(
+				containerColor = JellyfinTheme.colorScheme.badge,
+				contentColor = JellyfinTheme.colorScheme.onBadge,
+			)
+		} else {
+			ButtonDefaults.colors()
+		},
+		contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+	) {
+		Text(text, fontSize = 13.sp)
 	}
 }
 
@@ -207,7 +359,7 @@ private fun TorrentRow(
 			modifier = Modifier.weight(1f),
 		) {
 			Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-				listOfNotNull(torrent.parsed.resolution, torrent.parsed.source, torrent.parsed.hdr, torrent.parsed.codec)
+				listOfNotNull(torrent.episode, torrent.parsed.resolution, torrent.parsed.source, torrent.parsed.hdr, torrent.parsed.codec)
 					.filter { it.isNotBlank() }
 					.forEach { TorrentBadge(it) }
 			}

@@ -41,14 +41,16 @@ import org.jellyfin.androidtv.ui.base.CircularProgressIndicator
 import org.jellyfin.androidtv.ui.base.JellyfinTheme
 import org.jellyfin.androidtv.ui.base.Text
 import org.jellyfin.androidtv.ui.base.button.Button
+import org.jellyfin.androidtv.ui.base.button.ButtonDefaults
 import org.jellyfin.androidtv.ui.navigation.Destinations
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository
+import org.jellyfin.androidtv.ui.search.composable.SearchTextInput
 import org.jellyfin.androidtv.ui.shared.toolbar.MainToolbar
 import org.jellyfin.androidtv.ui.shared.toolbar.MainToolbarActiveButton
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 
-/** Grid of movies found by the torrent-server's saved searches. */
+/** Grid of movies and TV shows: saved-search results, or the results of a typed search. */
 class TorrentsFragment : Fragment() {
 	private val viewModel by viewModel<TorrentsViewModel>()
 	private val navigationRepository by inject<NavigationRepository>()
@@ -72,9 +74,45 @@ class TorrentsFragment : Fragment() {
 		var showForm by rememberSaveable { mutableStateOf(false) }
 		val scope = rememberCoroutineScope()
 		val gridFocusRequester = remember { FocusRequester() }
+		var query by rememberSaveable { mutableStateOf("") }
+		val activeColors = ButtonDefaults.colors(
+			containerColor = JellyfinTheme.colorScheme.buttonActive,
+			contentColor = JellyfinTheme.colorScheme.onButtonActive,
+		)
 
 		Column(modifier = Modifier.fillMaxSize()) {
 			MainToolbar(MainToolbarActiveButton.Torrents)
+
+			if (state.configured && !showForm) {
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(12.dp),
+					modifier = Modifier
+						.fillMaxWidth()
+						.padding(horizontal = 48.dp, vertical = 4.dp)
+						.focusRestorer()
+						.focusGroup(),
+				) {
+					SearchTextInput(
+						query = query,
+						onQueryChange = { query = it },
+						onQuerySubmit = {
+							viewModel.search(query)
+							// Move focus off the text field so TV keyboards close.
+							runCatching { gridFocusRequester.requestFocus() }
+						},
+						modifier = Modifier.weight(1f),
+					)
+					if (state.searchResults != null || state.searching) {
+						Button(onClick = {
+							query = ""
+							viewModel.clearSearch()
+						}) {
+							Text(stringResource(R.string.torrents_clear_search))
+						}
+					}
+				}
+			}
 
 			Row(
 				verticalAlignment = Alignment.CenterVertically,
@@ -85,14 +123,34 @@ class TorrentsFragment : Fragment() {
 					.focusRestorer()
 					.focusGroup(),
 			) {
-				Text(stringResource(R.string.lbl_torrents), fontSize = 24.sp)
-				if (state.loading && state.configured) {
+				val title = if (state.searchResults != null || state.searching) {
+					stringResource(R.string.torrents_search_results, state.searchQuery)
+				} else {
+					stringResource(R.string.lbl_torrents)
+				}
+				Text(title, fontSize = 22.sp)
+				if ((state.loading && state.configured) || state.searching) {
 					CircularProgressIndicator(modifier = Modifier.size(20.dp))
 				}
 				Spacer(Modifier.weight(1f))
 				if (state.configured && !showForm) {
-					Button(onClick = { scope.launch { viewModel.refresh() } }) {
-						Text(stringResource(R.string.torrents_refresh))
+					TorrentTypeFilter.entries.forEach { filter ->
+						val label = when (filter) {
+							TorrentTypeFilter.ALL -> R.string.torrents_filter_all
+							TorrentTypeFilter.MOVIES -> R.string.torrents_filter_movies
+							TorrentTypeFilter.SHOWS -> R.string.torrents_filter_shows
+						}
+						Button(
+							onClick = { viewModel.setTypeFilter(filter) },
+							colors = if (state.typeFilter == filter) activeColors else ButtonDefaults.colors(),
+						) {
+							Text(stringResource(label))
+						}
+					}
+					if (state.searchResults == null) {
+						Button(onClick = { scope.launch { viewModel.refresh() } }) {
+							Text(stringResource(R.string.torrents_refresh))
+						}
 					}
 				}
 				Button(onClick = { showForm = !showForm }) {
@@ -112,15 +170,19 @@ class TorrentsFragment : Fragment() {
 						modifier = Modifier.padding(horizontal = 48.dp, vertical = 16.dp),
 					)
 
-					state.movies.isEmpty() && state.error != null -> TorrentMessage(
+					state.visibleItems.isEmpty() && state.error != null -> TorrentMessage(
 						stringResource(R.string.torrents_error, state.error.orEmpty()),
 					)
 
-					state.movies.isEmpty() && !state.loading -> TorrentMessage(stringResource(R.string.torrents_empty))
+					state.searching && state.visibleItems.isEmpty() -> TorrentMessage(stringResource(R.string.torrents_searching))
+
+					state.visibleItems.isEmpty() && state.searchResults != null -> TorrentMessage(stringResource(R.string.torrents_no_results))
+
+					state.visibleItems.isEmpty() && !state.loading -> TorrentMessage(stringResource(R.string.torrents_empty))
 
 					else -> {
-						LaunchedEffect(state.movies.isNotEmpty()) {
-							if (state.movies.isNotEmpty()) runCatching { gridFocusRequester.requestFocus() }
+						LaunchedEffect(state.visibleItems.isNotEmpty()) {
+							if (state.visibleItems.isNotEmpty()) runCatching { gridFocusRequester.requestFocus() }
 						}
 
 						Column {
@@ -143,7 +205,7 @@ class TorrentsFragment : Fragment() {
 									.focusRestorer()
 									.focusGroup(),
 							) {
-								items(state.movies, key = { it.key }) { movie ->
+								items(state.visibleItems, key = { it.key }) { movie ->
 									TorrentMovieCard(
 										movie = movie,
 										onClick = { navigationRepository.navigate(Destinations.torrentMovie(movie.key)) },

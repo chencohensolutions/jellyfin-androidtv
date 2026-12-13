@@ -93,6 +93,15 @@ fun TorrentMovieCard(
 				)
 			}
 
+			if (movie.isTv) {
+				TorrentBadge(
+					text = stringResource(R.string.torrents_tv_badge),
+					modifier = Modifier
+						.align(Alignment.TopStart)
+						.padding(6.dp),
+				)
+			}
+
 			movie.bestResolution?.let { resolution ->
 				TorrentBadge(
 					text = resolution,
