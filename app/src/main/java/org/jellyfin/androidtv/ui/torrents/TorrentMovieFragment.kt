@@ -38,12 +38,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.os.ConfigurationCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.compose.content
 import org.jellyfin.androidtv.R
@@ -187,7 +189,7 @@ private fun TorrentItemDetails(
 				details?.status?.takeIf { it.isNotBlank() && item.isTv }?.let { Fact(stringResource(R.string.torrents_status), it) }
 				details?.countries?.takeIf { it.isNotEmpty() }?.let { Fact(stringResource(R.string.torrents_country), it.joinToString(", ")) }
 				details?.originalLanguage?.takeIf { it.isNotBlank() }?.let {
-					Fact(stringResource(R.string.torrents_language), Locale.forLanguageTag(it).getDisplayLanguage(Locale.getDefault()).ifBlank { it })
+					Fact(stringResource(R.string.torrents_language), Locale.forLanguageTag(it).getDisplayLanguage(ConfigurationCompat.getLocales(LocalConfiguration.current)[0] ?: Locale.ROOT).ifBlank { it })
 				}
 			}
 
