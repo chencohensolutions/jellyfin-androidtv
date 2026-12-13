@@ -29,6 +29,18 @@
     <string name="lbl_genres">Genres</string>
     <string name="lbl_search">Search</string>
     <string name="lbl_torrents">Torrents</string>
+    <plurals name="torrents_seeds">
+        <item quantity="one">%1$d seed</item>
+        <item quantity="other">%1$d seeds</item>
+    </plurals>
+    <plurals name="torrents_seasons">
+        <item quantity="one">%1$d season</item>
+        <item quantity="other">%1$d seasons</item>
+    </plurals>
+    <plurals name="torrents_episodes">
+        <item quantity="one">%1$d episode</item>
+        <item quantity="other">%1$d episodes</item>
+    </plurals>
     <string name="torrents_refresh">Refresh</string>
     <string name="torrents_server_button">Server</string>
     <string name="torrents_server_title">Torrent server</string>
@@ -38,7 +50,6 @@
     <string name="torrents_empty">No movies found yet. The server adds new results each time your saved searches run.</string>
     <string name="torrents_error">Torrent server error: %1$s</string>
     <string name="torrents_not_found">This movie is no longer available.</string>
-    <string name="torrents_seeds">%1$d seeds</string>
     <string name="torrents_download">Download</string>
     <string name="torrents_adding">Adding…</string>
     <string name="torrents_downloaded">Downloaded</string>
@@ -63,7 +74,6 @@
     <string name="torrents_language">Language</string>
     <string name="torrents_cast">Cast</string>
     <string name="torrents_versions">Versions (%1$d of %2$d)</string>
-    <string name="torrents_seasons_episodes">%1$d seasons, %2$d episodes</string>
     <string name="msg_not_implemented">" not implemented"</string>
     <string name="lbl_latest">Recently added</string>
     <string name="lbl_latest_in">Recently added in %1$s</string>

@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -258,7 +259,7 @@ private fun TorrentItemDetails(
 						pending = torrent.id in pendingDownloads,
 						onDownload = { onDownload(torrent.id) },
 						onCancel = { onCancel(torrent.id) },
-						buttonModifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
+						modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
 					)
 				}
 			}
@@ -275,7 +276,8 @@ private fun infoLine(item: TorrentMovieDto, details: DetailsDto?): String {
 	details?.genres?.takeIf { it.isNotEmpty() }?.let { parts += it.joinToString(", ") }
 	details?.runtimeMinutes?.takeIf { it > 0 }?.let { parts += "${it / 60}h ${it % 60}m".removePrefix("0h ") }
 	if (item.isTv && details != null && details.seasons > 0) {
-		parts += stringResource(R.string.torrents_seasons_episodes, details.seasons, details.episodes)
+		parts += pluralStringResource(R.plurals.torrents_seasons, details.seasons, details.seasons) + ", " +
+			pluralStringResource(R.plurals.torrents_episodes, details.episodes, details.episodes)
 	}
 	return parts.joinToString(" · ")
 }
@@ -343,7 +345,7 @@ private fun TorrentRow(
 	pending: Boolean,
 	onDownload: () -> Unit,
 	onCancel: () -> Unit,
-	buttonModifier: Modifier,
+	modifier: Modifier = Modifier,
 ) {
 	Row(
 		verticalAlignment = Alignment.CenterVertically,
@@ -366,7 +368,7 @@ private fun TorrentRow(
 			Text(torrent.name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 			val details = listOfNotNull(
 				formatBytes(torrent.size),
-				stringResource(R.string.torrents_seeds, torrent.seeds),
+				pluralStringResource(R.plurals.torrents_seeds, torrent.seeds, torrent.seeds),
 				torrent.engine?.takeIf { it.isNotBlank() },
 			).joinToString(" · ")
 			Text(details, fontSize = 12.sp, color = JellyfinTheme.colorScheme.listCaption)
@@ -378,15 +380,15 @@ private fun TorrentRow(
 		}
 
 		when {
-			download == null -> Button(onClick = onDownload, enabled = !pending, modifier = buttonModifier) {
+			download == null -> Button(onClick = onDownload, enabled = !pending, modifier = modifier) {
 				Text(stringResource(if (pending) R.string.torrents_adding else R.string.torrents_download))
 			}
 
-			download.isCompleted -> Button(onClick = {}, modifier = buttonModifier) {
+			download.isCompleted -> Button(onClick = {}, modifier = modifier) {
 				Text(stringResource(R.string.torrents_downloaded))
 			}
 
-			else -> Button(onClick = onCancel, modifier = buttonModifier) {
+			else -> Button(onClick = onCancel, modifier = modifier) {
 				Text(stringResource(R.string.lbl_cancel))
 			}
 		}

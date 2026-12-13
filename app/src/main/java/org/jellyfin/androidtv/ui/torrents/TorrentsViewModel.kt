@@ -186,7 +186,6 @@ class TorrentsViewModel(
 	override fun onCleared() {
 		stopPolling()
 		searchJob?.cancel()
-		super.onCleared()
 	}
 
 	private companion object {
