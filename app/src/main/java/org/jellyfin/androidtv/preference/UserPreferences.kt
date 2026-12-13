@@ -107,6 +107,17 @@ class UserPreferences(context: Context) : SharedPreferenceStore(
 		 */
 		var externalPlayerComponentName = stringPreference("external_player_component", "")
 
+		/* Torrents */
+		/**
+		 * Address of the movie-scraper torrent-server, e.g. http://192.168.1.10:8787
+		 */
+		var torrentServerUrl = stringPreference("torrent_server_url", "")
+
+		/**
+		 * API key for the torrent-server (empty when the server has none)
+		 */
+		var torrentServerApiKey = stringPreference("torrent_server_api_key", "")
+
 		/**
 		 * Change refresh rate to match media when device supports it
 		 */

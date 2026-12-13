@@ -23,6 +23,8 @@ import org.jellyfin.androidtv.ui.playback.stillwatching.StillWatchingFragment
 import org.jellyfin.androidtv.ui.player.photo.PhotoPlayerFragment
 import org.jellyfin.androidtv.ui.player.video.VideoPlayerFragment
 import org.jellyfin.androidtv.ui.search.SearchFragment
+import org.jellyfin.androidtv.ui.torrents.TorrentMovieFragment
+import org.jellyfin.androidtv.ui.torrents.TorrentsFragment
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.SeriesTimerInfoDto
@@ -35,6 +37,12 @@ object Destinations {
 	val home = fragmentDestination<HomeFragment>()
 	fun search(query: String? = null) = fragmentDestination<SearchFragment> {
 		putString(SearchFragment.EXTRA_QUERY, query)
+	}
+
+	// Torrents
+	val torrents = fragmentDestination<TorrentsFragment>()
+	fun torrentMovie(key: String) = fragmentDestination<TorrentMovieFragment> {
+		putString(TorrentMovieFragment.EXTRA_KEY, key)
 	}
 
 	// Browsing
