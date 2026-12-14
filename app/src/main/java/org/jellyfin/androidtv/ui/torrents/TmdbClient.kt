@@ -1,6 +1,11 @@
 package org.jellyfin.androidtv.ui.torrents
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -9,6 +14,7 @@ import org.jellyfin.androidtv.preference.UserPreferences
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.time.Instant
 import java.time.LocalDate
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -89,7 +95,9 @@ class TmdbClient(
 	suspend fun trending(type: String): List<TmdbInfo> {
 		if (!isConfigured) return emptyList()
 		val path = if (type == TorrentMovieDto.TYPE_TV) "/trending/tv/week" else "/trending/movie/week"
-		return list(path, mapOf("language" to LIST_LANGUAGE), type)
+		val items = list(path, mapOf("language" to LIST_LANGUAGE), type)
+		// Trending movies are often still in cinemas or unreleased; keep only those out on digital.
+		return if (type == TorrentMovieDto.TYPE_TV) items else items.onlyDigital()
 	}
 
 	/** Popular movies released digitally (streaming or purchase) in the last few weeks. */
@@ -105,8 +113,44 @@ class TmdbClient(
 			"vote_count.gte" to "10",
 			"include_adult" to "false",
 		)
-		return list("/discover/movie", params, TorrentMovieDto.TYPE_MOVIE)
+		return list("/discover/movie", params, TorrentMovieDto.TYPE_MOVIE).onlyDigital()
 	}
+
+	private val digitalCache = ConcurrentHashMap<Int, Boolean>()
+
+	/** Keeps the movies that already have a digital or physical release (TMDB release types 4 and 5) in any country. */
+	private suspend fun List<TmdbInfo>.onlyDigital(): List<TmdbInfo> = coroutineScope {
+		val semaphore = Semaphore(RELEASE_CHECK_PARALLELISM)
+		map { info -> async { info.takeIf { semaphore.withPermit { isOutOnDigital(info.id) } } } }.awaitAll().filterNotNull()
+	}
+
+	private suspend fun isOutOnDigital(id: Int): Boolean {
+		digitalCache[id]?.let { return it }
+		val now = Instant.now()
+		val result = runCatching {
+			json.decodeFromString<ReleaseDatesResponse>(get("/movie/$id/release_dates", emptyMap())).results.any { country ->
+				country.releaseDates.any { release ->
+					release.type in DIGITAL_RELEASE_TYPES &&
+						runCatching { Instant.parse(release.releaseDate) }.getOrNull()?.let { it <= now } == true
+				}
+			}
+		}
+		// Network errors aren't cached, so the next load can retry.
+		result.getOrNull()?.let { digitalCache[id] = it }
+		return result.getOrDefault(false)
+	}
+
+	@Serializable
+	private data class ReleaseDatesResponse(val results: List<CountryReleases> = emptyList())
+
+	@Serializable
+	private data class CountryReleases(@SerialName("release_dates") val releaseDates: List<ReleaseDate> = emptyList())
+
+	@Serializable
+	private data class ReleaseDate(
+		val type: Int = 0,
+		@SerialName("release_date") val releaseDate: String = "",
+	)
 
 	private suspend fun list(path: String, params: Map<String, String>, type: String): List<TmdbInfo> =
 		json.decodeFromString<SearchResponse>(get(path, params)).results.map { it.toInfo(type) }
@@ -212,6 +256,8 @@ class TmdbClient(
 		const val V3_KEY_MAX_LENGTH = 40
 		const val LIST_LANGUAGE = "en-US"
 		const val NEW_DIGITAL_DAYS = 42L
+		const val RELEASE_CHECK_PARALLELISM = 6
+		val DIGITAL_RELEASE_TYPES = 4..5
 
 		// Same key as Jellyfin server's TmdbUtils.ApiKey (MediaBrowser.Providers/Plugins/Tmdb).
 		const val JELLYFIN_TMDB_API_KEY = "4219e299c89411838049ab0dab19ebd5"
