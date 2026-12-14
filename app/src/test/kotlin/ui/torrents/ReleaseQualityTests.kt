@@ -57,4 +57,14 @@ class ReleaseQualityTests : FunSpec({
 		best.source shouldBe "BluRay"
 		best.hdrLabel shouldBe "DV HDR"
 	}
+
+	test("version file names group in Jellyfin") {
+		val folder = "Dune (2021) [tmdbid-438631]"
+		val label = JellyfinNaming.versionLabel(ReleaseParser.parse("Dune.2021.2160p.WEB-DL.DV.HDR10P.x265-GRP"))
+		label shouldBe "2160p WEB-DL DV HDR10+"
+		JellyfinNaming.versionFileName(folder, label, "Dune.2021.2160p.WEB-DL.DV.HDR10P.x265-GRP/dune.mkv") shouldBe
+			"$folder - 2160p WEB-DL DV HDR10+.mkv"
+		JellyfinNaming.versionFileName(folder, label, "$folder - 2160p WEB-DL DV HDR10+.mkv") shouldBe null
+		JellyfinNaming.folderName("E:\\media\\movies\\$folder\\") shouldBe folder
+	}
 })

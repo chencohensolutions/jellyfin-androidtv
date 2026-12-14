@@ -47,6 +47,13 @@ data class QbitTorrentInfo(
 		get() = progress >= 1.0 || state in setOf("uploading", "stalledUP", "pausedUP", "stoppedUP", "queuedUP", "forcedUP")
 }
 
+@Serializable
+data class QbitFile(
+	/** Path inside the torrent's save folder, with forward slashes. */
+	val name: String = "",
+	val size: Long = 0,
+)
+
 class QbitException(message: String) : IOException(message)
 
 /** Minimal qBittorrent Web API (v2) client. Address and login come from [UserPreferences]. */
@@ -130,6 +137,15 @@ class QbitClient(
 
 	suspend fun deleteTorrent(hash: String, deleteFiles: Boolean) {
 		call("/api/v2/torrents/delete", mapOf("hashes" to hash, "deleteFiles" to deleteFiles.toString()))
+	}
+
+	/** Files of a torrent; empty while a magnet link is still fetching its metadata. */
+	suspend fun files(hash: String): List<QbitFile> =
+		json.decodeFromString(call("/api/v2/torrents/files", mapOf("hash" to hash), get = true))
+
+	/** Renames (and moves, inside the save folder) one file of a torrent; works while it downloads. */
+	suspend fun renameFile(hash: String, oldPath: String, newPath: String) {
+		call("/api/v2/torrents/renameFile", mapOf("hash" to hash, "oldPath" to oldPath, "newPath" to newPath))
 	}
 
 	/** Stops or continues a torrent. qBittorrent 5 calls this stop/start, older versions pause/resume. */

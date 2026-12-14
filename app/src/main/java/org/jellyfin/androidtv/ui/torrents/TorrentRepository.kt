@@ -378,6 +378,7 @@ class TorrentRepository(
 			val list = fetchDownloads()
 			_downloads.value = list
 			emit(list)
+			renameVersions()
 			scanIfNeeded(list)
 			delay(if (list.any { it.isActive }) ACTIVE_POLL else IDLE_POLL)
 		}
@@ -389,7 +390,7 @@ class TorrentRepository(
 	private suspend fun fetchDownloads(): List<DownloadDto> {
 		if (!qbit.isConfigured) return emptyList()
 		return try {
-			qbit.torrents(CATEGORY).mapNotNull(::toDownload)
+			qbit.torrents(CATEGORY).also { lastInfos = it }.mapNotNull(::toDownload)
 		} catch (err: CancellationException) {
 			throw err
 		} catch (err: java.io.IOException) {
@@ -428,11 +429,55 @@ class TorrentRepository(
 		)
 	}
 
+	@Volatile
+	private var lastInfos: List<QbitTorrentInfo> = emptyList()
+	private val versionNamed = mutableSetOf<String>()
+	private val versionAttempts = mutableMapOf<String, Int>()
+	private var scanAfterRename = false
+
+	/**
+	 * Gives each movie download the file name Jellyfin groups as a version: "<movie folder> - <label>.<ext>",
+	 * directly in the movie folder. Several downloads of one movie then show as one library item with a version
+	 * picker instead of duplicates. Runs as soon as qBittorrent knows the torrent's files; it renames while downloading.
+	 */
+	private suspend fun renameVersions() {
+		for (info in lastInfos) {
+			val tags = info.tagList
+			if (TAG_MOVIE !in tags || tags.none { it.startsWith(TAG_PREFIX) } || info.hash in versionNamed) continue
+			if ((versionAttempts[info.hash] ?: 0) >= RENAME_ATTEMPTS) continue
+			try {
+				// Empty until a magnet link has its metadata; try again on the next poll.
+				val video = qbit.files(info.hash).filter { JellyfinNaming.isVideo(it.name) }.maxByOrNull { it.size } ?: continue
+				val folder = JellyfinNaming.folderName(info.savePath)
+				val label = JellyfinNaming.versionLabel(ReleaseParser.parse(info.name)).ifEmpty { info.hash.take(SHORT_HASH) }
+				val newName = JellyfinNaming.versionFileName(folder, label, video.name)
+				if (newName != null) {
+					try {
+						qbit.renameFile(info.hash, video.name, newName)
+					} catch (err: QbitException) {
+						if (err.message?.contains("HTTP 409") != true) throw err
+						// Another version already has this name: tell them apart by the torrent hash.
+						val unique = JellyfinNaming.versionFileName(folder, "$label ${info.hash.take(SHORT_HASH)}", video.name) ?: newName
+						qbit.renameFile(info.hash, video.name, unique)
+					}
+					if (info.isComplete) scanAfterRename = true
+				}
+				versionNamed += info.hash
+			} catch (err: CancellationException) {
+				throw err
+			} catch (err: java.io.IOException) {
+				versionAttempts[info.hash] = (versionAttempts[info.hash] ?: 0) + 1
+				Timber.w(err, "Could not rename %s to a Jellyfin version name", info.name)
+			}
+		}
+	}
+
 	private val earlyScanned = mutableSetOf<String>()
 	private val completeScanned = mutableSetOf<String>()
 
 	private suspend fun scanIfNeeded(list: List<DownloadDto>) {
-		var scan = false
+		var scan = scanAfterRename
+		scanAfterRename = false
 		for (d in list) {
 			if (d.isActive && d.progress >= EARLY_SCAN_PROGRESS && earlyScanned.add(d.hash)) scan = true
 			// Only downloads we watched finishing; avoids a scan for old completed torrents on app start.
@@ -455,6 +500,8 @@ class TorrentRepository(
 		private const val DEFAULT_MOVIES_PATH = "E:/media/movies"
 		private const val DEFAULT_SHOWS_PATH = "E:/media/series"
 		private const val INCOMPLETE_FOLDER = "incomplete"
+		private const val RENAME_ATTEMPTS = 3
+		private const val SHORT_HASH = 6
 		private const val TMDB_PARALLELISM = 6
 		private const val EARLY_SCAN_PROGRESS = 0.02
 		private const val STOP_TIMEOUT_MS = 10_000L
