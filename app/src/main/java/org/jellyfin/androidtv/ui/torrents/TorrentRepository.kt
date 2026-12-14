@@ -370,7 +370,7 @@ class TorrentRepository(
 	private val _downloads = MutableStateFlow<List<DownloadDto>>(emptyList())
 
 	/**
-	 * Downloads added by this app, with live progress. Polls qBittorrent while anything collects
+	 * Every qBittorrent download, with live progress. Polls qBittorrent while anything collects
 	 * it, and asks Jellyfin to scan when a download reaches [EARLY_SCAN_PROGRESS] and when it finishes.
 	 */
 	val downloads: StateFlow<List<DownloadDto>> = flow {
@@ -390,7 +390,7 @@ class TorrentRepository(
 	private suspend fun fetchDownloads(): List<DownloadDto> {
 		if (!qbit.isConfigured) return emptyList()
 		return try {
-			qbit.torrents(CATEGORY).also { lastInfos = it }.mapNotNull(::toDownload)
+			qbit.torrents().also { lastInfos = it }.map(::toDownload)
 		} catch (err: CancellationException) {
 			throw err
 		} catch (err: java.io.IOException) {
@@ -399,10 +399,17 @@ class TorrentRepository(
 		}
 	}
 
-	private fun toDownload(info: QbitTorrentInfo): DownloadDto? {
+	/**
+	 * Every torrent in qBittorrent is listed. The ones this app added carry its tag and sit in a Jellyfin-named
+	 * folder; for the rest the title is read from the release name.
+	 */
+	private fun toDownload(info: QbitTorrentInfo): DownloadDto {
 		val tags = info.tagList
-		val torrentId = tags.firstOrNull { it.startsWith(TAG_PREFIX) }?.removePrefix(TAG_PREFIX) ?: return null
-		val folder = JellyfinNaming.parseItemFolder(info.savePath)
+		val ownId = tags.firstOrNull { it.startsWith(TAG_PREFIX) }?.removePrefix(TAG_PREFIX)
+		val external = ownId == null
+		val torrentId = ownId ?: info.hash
+		val parsed = if (external) ReleaseParser.parse(info.name) else null
+		val folder = if (external) null else JellyfinNaming.parseItemFolder(info.savePath)
 		val state = when {
 			info.isComplete -> DownloadDto.STATE_COMPLETED
 			info.state == "error" || info.state == "missingFiles" -> DownloadDto.STATE_ERROR
@@ -420,12 +427,13 @@ class TorrentRepository(
 			etaSeconds = info.eta,
 			size = info.size,
 			error = if (state == DownloadDto.STATE_ERROR) "qBittorrent: ${info.state}" else null,
-			type = if (TAG_TV in tags) TorrentMovieDto.TYPE_TV else TorrentMovieDto.TYPE_MOVIE,
-			title = folder?.title,
-			year = folder?.year ?: 0,
+			type = parsed?.type ?: if (TAG_TV in tags) TorrentMovieDto.TYPE_TV else TorrentMovieDto.TYPE_MOVIE,
+			title = folder?.title ?: parsed?.title?.takeIf { it.isNotBlank() },
+			year = folder?.year ?: parsed?.year ?: 0,
 			tmdbId = folder?.tmdbId ?: 0,
 			addedOn = info.addedOn,
 			completedOn = info.completionOn,
+			external = external,
 		)
 	}
 
@@ -478,7 +486,7 @@ class TorrentRepository(
 	private suspend fun scanIfNeeded(list: List<DownloadDto>) {
 		var scan = scanAfterRename
 		scanAfterRename = false
-		for (d in list) {
+		for (d in list.filterNot { it.external }) {
 			if (d.isActive && d.progress >= EARLY_SCAN_PROGRESS && earlyScanned.add(d.hash)) scan = true
 			// Only downloads we watched finishing; avoids a scan for old completed torrents on app start.
 			if (d.isCompleted && d.hash in earlyScanned && completeScanned.add(d.hash)) scan = true

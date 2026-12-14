@@ -179,6 +179,8 @@ data class DownloadDto(
 	/** Unix seconds; 0 when unknown. */
 	val addedOn: Long = 0,
 	val completedOn: Long = 0,
+	/** Added to qBittorrent outside this app. */
+	val external: Boolean = false,
 ) {
 	val isPaused get() = state == STATE_PAUSED
 	val isActive get() = state == STATE_QUEUED || state == STATE_DOWNLOADING || state == STATE_PAUSED

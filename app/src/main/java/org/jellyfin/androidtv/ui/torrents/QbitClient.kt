@@ -132,8 +132,11 @@ class QbitClient(
 		call("/api/v2/torrents/add", params)
 	}
 
-	suspend fun torrents(category: String): List<QbitTorrentInfo> =
-		json.decodeFromString(call("/api/v2/torrents/info", mapOf("category" to category), get = true))
+	/** Torrents in [category], or every torrent in qBittorrent without one. */
+	suspend fun torrents(category: String? = null): List<QbitTorrentInfo> {
+		val params = if (category == null) emptyMap() else mapOf("category" to category)
+		return json.decodeFromString(call("/api/v2/torrents/info", params, get = true))
+	}
 
 	suspend fun deleteTorrent(hash: String, deleteFiles: Boolean) {
 		call("/api/v2/torrents/delete", mapOf("hashes" to hash, "deleteFiles" to deleteFiles.toString()))
