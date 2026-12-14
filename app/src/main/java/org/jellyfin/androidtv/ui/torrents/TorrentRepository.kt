@@ -233,6 +233,13 @@ class TorrentRepository(
 	val library: StateFlow<Map<String, LibraryStatus>> = _library.asStateFlow()
 	private var libraryLoadedAt = 0L
 
+	/** Jellyfin item ids by the same keys as [library]. */
+	@Volatile
+	private var libraryIds: Map<String, java.util.UUID> = emptyMap()
+
+	/** The Jellyfin library item for [item], when it is in the library. */
+	fun libraryItemId(item: TorrentMovieDto): java.util.UUID? = item.tmdb?.let { libraryIds["${item.type}-${it.id}"] }
+
 	/** Reads the user's movies and shows with their TMDB ids and played state; refreshed at most every few minutes. */
 	suspend fun refreshLibrary() {
 		if (System.currentTimeMillis() - libraryLoadedAt < LIBRARY_CACHE.inWholeMilliseconds) return
@@ -251,6 +258,13 @@ class TorrentRepository(
 			Timber.w(it, "Could not read the Jellyfin library")
 			libraryLoadedAt = 0
 		}.getOrNull() ?: return
+		libraryIds = buildMap {
+			for (item in items) {
+				val tmdbId = item.providerIds?.entries?.firstOrNull { it.key.equals("Tmdb", ignoreCase = true) }?.value ?: continue
+				val type = if (item.type == BaseItemKind.SERIES) TorrentMovieDto.TYPE_TV else TorrentMovieDto.TYPE_MOVIE
+				if ("$type-$tmdbId" !in this) put("$type-$tmdbId", item.id)
+			}
+		}
 		_library.value = buildMap {
 			for (item in items) {
 				val tmdbId = item.providerIds?.entries?.firstOrNull { it.key.equals("Tmdb", ignoreCase = true) }?.value ?: continue
@@ -294,7 +308,20 @@ class TorrentRepository(
 		return paths
 	}
 
-	suspend fun startDownload(item: TorrentMovieDto, torrent: TorrentDto) {
+	/** Where unfinished downloads are kept when no folder is set: "incomplete" next to the movies library folder. */
+	suspend fun defaultIncompleteFolder(): String {
+		val movies = libraryPaths().first ?: DEFAULT_MOVIES_PATH
+		return movies.replace('\\', '/').trimEnd('/').substringBeforeLast('/') + "/" + INCOMPLETE_FOLDER
+	}
+
+	/**
+	 * Starts a download into the Jellyfin library folder for [item].
+	 *
+	 * Normally the data stays in [incompleteFolder] (or [defaultIncompleteFolder]) until it is complete, so the library
+	 * only shows finished titles. With [streaming] it downloads in playback order straight into the library, so it can
+	 * be played while it downloads.
+	 */
+	suspend fun startDownload(item: TorrentMovieDto, torrent: TorrentDto, streaming: Boolean, incompleteFolder: String) {
 		if (!categoryReady) {
 			qbit.ensureCategory(CATEGORY)
 			categoryReady = true
@@ -307,15 +334,37 @@ class TorrentRepository(
 		qbit.addTorrent(
 			link = torrent.link,
 			savePath = savePath,
+			incompletePath = if (streaming) null else incompleteFolder.trim().ifEmpty { defaultIncompleteFolder() },
 			category = CATEGORY,
 			tags = listOf(TAG_PREFIX + torrent.id, if (item.isTv) TAG_TV else TAG_MOVIE),
 		)
 		_downloads.value = fetchDownloads()
 	}
 
-	suspend fun cancelDownload(download: DownloadDto) {
-		qbit.deleteTorrent(download.hash, deleteFiles = true)
+	suspend fun setDownloadStopped(download: DownloadDto, stopped: Boolean) {
+		qbit.setStopped(download.hash, stopped)
 		_downloads.value = fetchDownloads()
+	}
+
+	/** Removes the torrent from qBittorrent; with [deleteFiles] also what it downloaded. */
+	suspend fun deleteDownload(download: DownloadDto, deleteFiles: Boolean) {
+		qbit.deleteTorrent(download.hash, deleteFiles)
+		_downloads.value = fetchDownloads()
+	}
+
+	private val titleCache = java.util.concurrent.ConcurrentHashMap<String, TmdbInfo>()
+
+	/**
+	 * TMDB info (poster, backdrop) for a title known by name, such as a download or a library item.
+	 * A known [tmdbId] is kept even when the lookup fails, so the title can still be opened.
+	 */
+	suspend fun findTitle(type: String, title: String, year: Int, tmdbId: Int = 0): TmdbInfo? {
+		val cacheKey = "$type|$tmdbId|$title|$year"
+		titleCache[cacheKey]?.let { return it }
+		val known = matchesByKey["tmdb-$type-$tmdbId"]?.takeIf { tmdbId > 0 && it.posterUrl != null }
+		val found = known ?: tmdb.find(type, title, year)?.takeIf { tmdbId == 0 || it.id == tmdbId }
+		if (found != null) titleCache[cacheKey] = found
+		return found ?: TmdbInfo(id = tmdbId, mediaType = type, title = title, year = year).takeIf { tmdbId > 0 }
 	}
 
 	private val _downloads = MutableStateFlow<List<DownloadDto>>(emptyList())
@@ -374,6 +423,8 @@ class TorrentRepository(
 			title = folder?.title,
 			year = folder?.year ?: 0,
 			tmdbId = folder?.tmdbId ?: 0,
+			addedOn = info.addedOn,
+			completedOn = info.completionOn,
 		)
 	}
 
@@ -403,6 +454,7 @@ class TorrentRepository(
 		private const val TAG_MOVIE = "jf-movie"
 		private const val DEFAULT_MOVIES_PATH = "E:/media/movies"
 		private const val DEFAULT_SHOWS_PATH = "E:/media/series"
+		private const val INCOMPLETE_FOLDER = "incomplete"
 		private const val TMDB_PARALLELISM = 6
 		private const val EARLY_SCAN_PROGRESS = 0.02
 		private const val STOP_TIMEOUT_MS = 10_000L

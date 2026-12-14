@@ -176,7 +176,11 @@ data class DownloadDto(
 	val title: String? = null,
 	val year: Int = 0,
 	val tmdbId: Int = 0,
+	/** Unix seconds; 0 when unknown. */
+	val addedOn: Long = 0,
+	val completedOn: Long = 0,
 ) {
+	val isPaused get() = state == STATE_PAUSED
 	val isActive get() = state == STATE_QUEUED || state == STATE_DOWNLOADING || state == STATE_PAUSED
 	val isCompleted get() = state == STATE_COMPLETED
 

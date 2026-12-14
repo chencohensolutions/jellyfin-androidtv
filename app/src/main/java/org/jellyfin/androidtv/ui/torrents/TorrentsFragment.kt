@@ -79,6 +79,10 @@ class TorrentsFragment : Fragment() {
 		val state by viewModel.state.collectAsState()
 		val downloads by viewModel.downloads.collectAsState()
 		val library by viewModel.library.collectAsState()
+		val downloadTitles by viewModel.downloadTitles.collectAsState()
+		val defaultIncompletePath by viewModel.defaultIncompletePath.collectAsState()
+		val homeDownloads = remember(downloads) { recentDownloads(downloads) }
+		LaunchedEffect(homeDownloads) { viewModel.loadDownloadTitles(homeDownloads) }
 		// Opens by itself the first time, when there is no qBittorrent address yet.
 		var showSettings by rememberSaveable { mutableStateOf(!state.configured) }
 		var query by rememberSaveable { mutableStateOf(state.searchQuery) }
@@ -86,6 +90,7 @@ class TorrentsFragment : Fragment() {
 		var focusedItem by remember { mutableStateOf<TorrentMovieDto?>(null) }
 		val backgroundService = koinInject<BackgroundService>()
 
+		LaunchedEffect(showSettings) { if (showSettings) viewModel.loadDefaultIncompletePath() }
 		LaunchedEffect(state.configured) {
 			viewModel.loadRows()
 			viewModel.refreshLibrary()
@@ -163,8 +168,13 @@ class TorrentsFragment : Fragment() {
 
 							searchActive -> TorrentMessage(stringResource(R.string.torrents_no_results))
 
-							state.rows.isNotEmpty() -> DiscoverRows(
+							state.rows.isNotEmpty() || homeDownloads.isNotEmpty() -> DiscoverRows(
 								rows = state.rows,
+								homeDownloads = homeDownloads,
+								downloadTitles = downloadTitles,
+								onOpenDownload = { info -> navigationRepository.navigate(Destinations.torrentMovie(viewModel.openCredit(info))) },
+								onStopped = viewModel::setDownloadStopped,
+								onDelete = viewModel::deleteDownload,
 								downloads = downloads,
 								libraryStatus = { viewModel.libraryStatus(it, library) },
 								onFocus = { focusedItem = it },
@@ -182,8 +192,10 @@ class TorrentsFragment : Fragment() {
 					initialUsername = viewModel.qbitUsername,
 					initialPassword = viewModel.qbitPassword,
 					initialTmdbKey = viewModel.tmdbApiKey,
-					onSave = { url, user, password, tmdbKey ->
-						viewModel.saveSettings(url, user, password, tmdbKey)
+					initialIncompletePath = viewModel.incompletePath,
+					defaultIncompletePath = defaultIncompletePath,
+					onSave = { url, user, password, tmdbKey, incompletePath ->
+						viewModel.saveSettings(url, user, password, tmdbKey, incompletePath)
 						showSettings = false
 					},
 					onDismissRequest = { showSettings = false },
@@ -372,6 +384,11 @@ private fun ResultsGrid(
 @Composable
 private fun DiscoverRows(
 	rows: List<DiscoverRow>,
+	homeDownloads: List<DownloadDto>,
+	downloadTitles: Map<String, TmdbInfo>,
+	onOpenDownload: (TmdbInfo) -> Unit,
+	onStopped: (DownloadDto, stopped: Boolean) -> Unit,
+	onDelete: (DownloadDto, deleteFiles: Boolean) -> Unit,
 	downloads: List<DownloadDto>,
 	libraryStatus: (TorrentMovieDto) -> LibraryStatus?,
 	onFocus: (TorrentMovieDto) -> Unit,
@@ -388,6 +405,24 @@ private fun DiscoverRows(
 			.focusRestorer()
 			.focusGroup(),
 	) {
+		// What is downloading now and what finished recently comes first.
+		if (homeDownloads.isNotEmpty()) {
+			item(key = "downloads") {
+				TorrentCardRow(title = stringResource(R.string.torrents_row_downloads)) {
+					items(homeDownloads, key = { it.hash }) { download ->
+						val info = downloadTitles[download.hash]
+						DownloadCard(
+							download = download,
+							info = info,
+							onOpen = info?.takeIf { it.id > 0 }?.let { { onOpenDownload(it) } },
+							onStopped = { stopped -> onStopped(download, stopped) },
+							onDelete = { deleteFiles -> onDelete(download, deleteFiles) },
+						)
+					}
+				}
+			}
+		}
+
 		items(rows, key = { it.type.name }) { row ->
 			val title = when (row.type) {
 				DiscoverRowType.NEW_DIGITAL -> R.string.torrents_row_new_digital
@@ -408,4 +443,49 @@ private fun DiscoverRows(
 			}
 		}
 	}
+}
+
+private const val RECENT_DOWNLOAD_SECONDS = 7 * 24 * 60 * 60L
+private const val MILLIS_PER_SECOND = 1000L
+
+/** Downloads for the home row: everything unfinished first, then what finished in the last week, newest first. */
+private fun recentDownloads(downloads: List<DownloadDto>): List<DownloadDto> {
+	val recentFrom = System.currentTimeMillis() / MILLIS_PER_SECOND - RECENT_DOWNLOAD_SECONDS
+	return downloads
+		.filter { !it.isCompleted || it.completedOn <= 0 || it.completedOn >= recentFrom }
+		.sortedWith(compareBy<DownloadDto> { it.isCompleted }.thenByDescending { maxOf(it.completedOn, it.addedOn) })
+}
+
+/** A download as a poster card; selecting it opens a menu to open the title, stop or resume it, or delete it. */
+@Composable
+private fun DownloadCard(
+	download: DownloadDto,
+	info: TmdbInfo?,
+	onOpen: (() -> Unit)?,
+	onStopped: (stopped: Boolean) -> Unit,
+	onDelete: (deleteFiles: Boolean) -> Unit,
+) = Box {
+	var menuOpen by remember { mutableStateOf(false) }
+	val type = download.type ?: TorrentMovieDto.TYPE_MOVIE
+	TorrentMovieCard(
+		movie = TorrentMovieDto(
+			key = "download-${download.hash}",
+			type = type,
+			title = info?.title?.takeIf { it.isNotBlank() } ?: download.title?.takeIf { it.isNotBlank() } ?: download.name,
+			year = download.year,
+			tmdb = info,
+		),
+		download = download,
+		onClick = { menuOpen = true },
+		subtitle = torrentDownloadStatus(download),
+	)
+	TorrentActionsMenu(
+		expanded = menuOpen,
+		onDismissRequest = { menuOpen = false },
+		download = download,
+		onStopped = onStopped,
+		onDelete = onDelete,
+		alignment = Alignment.CenterEnd,
+		onOpen = onOpen,
+	)
 }

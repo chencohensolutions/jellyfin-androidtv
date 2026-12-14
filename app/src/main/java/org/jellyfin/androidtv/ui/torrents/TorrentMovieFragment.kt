@@ -8,11 +8,13 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -57,6 +59,7 @@ import org.jellyfin.androidtv.ui.base.LocalTextStyle
 import org.jellyfin.androidtv.ui.base.ProvideTextStyle
 import org.jellyfin.androidtv.ui.base.Seekbar
 import org.jellyfin.androidtv.ui.base.Text
+import org.jellyfin.androidtv.ui.base.button.Button
 import org.jellyfin.androidtv.ui.base.button.ButtonDefaults
 import org.jellyfin.androidtv.ui.base.list.ListButton
 import org.jellyfin.androidtv.ui.base.list.ListControlDefaults
@@ -116,9 +119,13 @@ class TorrentMovieFragment : Fragment() {
 						pendingDownloads = state.pendingDownloads,
 						searchingTorrents = state.searchingTorrents,
 						error = state.error,
-						onDownload = { torrent -> viewModel.download(item, torrent) },
-						onCancel = viewModel::cancelDownload,
+						onDownload = { torrent, streaming -> viewModel.download(item, torrent, streaming) },
+						onStopped = viewModel::setDownloadStopped,
+						onDelete = viewModel::deleteDownload,
 						libraryStatus = viewModel.libraryStatus(item, library),
+						onOpenInLibrary = viewModel.libraryItemId(item)?.takeIf { library.isNotEmpty() }?.let { id ->
+							{ navigationRepository.navigate(Destinations.itemDetails(id)) }
+						},
 						directorCredits = state.directorCredits,
 						creditStatus = { credit -> library["${credit.info.mediaType}-${credit.info.id}"] },
 						onPerson = { navigationRepository.navigate(Destinations.torrentPerson(it.id)) },
@@ -189,6 +196,9 @@ private fun tagOptions(
 	}
 }.filterValues { it.size > 1 } // a filter with one option filters nothing
 
+/** Lines the library button up with the title and overview above it. */
+private val HeaderTextInset = 142.dp
+
 /** Versions shown before "Show all": enough to pick from without pushing the cast off the page. */
 private const val COLLAPSED_VERSIONS = 5
 
@@ -200,9 +210,11 @@ private fun TorrentItemDetails(
 	pendingDownloads: Set<String>,
 	searchingTorrents: Boolean,
 	error: String?,
-	onDownload: (TorrentDto) -> Unit,
-	onCancel: (DownloadDto) -> Unit,
+	onDownload: (TorrentDto, streaming: Boolean) -> Unit,
+	onStopped: (DownloadDto, stopped: Boolean) -> Unit,
+	onDelete: (DownloadDto, deleteFiles: Boolean) -> Unit,
 	libraryStatus: LibraryStatus?,
+	onOpenInLibrary: (() -> Unit)?,
 	directorCredits: List<CreditDto>,
 	creditStatus: (CreditDto) -> LibraryStatus?,
 	onPerson: (PersonDto) -> Unit,
@@ -256,6 +268,23 @@ private fun TorrentItemDetails(
 			ItemHeader(item = item, downloads = downloads, libraryStatus = libraryStatus, error = error)
 		}
 
+		if (onOpenInLibrary != null) {
+			item(key = "library") {
+				Button(
+					onClick = onOpenInLibrary,
+					modifier = Modifier.padding(start = 48.dp + HeaderTextInset, bottom = Tokens.Space.spaceMd),
+				) {
+					Icon(
+						imageVector = ImageVector.vectorResource(R.drawable.ic_play),
+						contentDescription = null,
+						modifier = Modifier.size(18.dp),
+					)
+					Spacer(Modifier.width(8.dp))
+					Text(stringResource(R.string.torrents_open_in_library))
+				}
+			}
+		}
+
 		item(key = "torrents-title") {
 			Column(
 				verticalArrangement = Arrangement.spacedBy(Tokens.Space.spaceSm),
@@ -296,8 +325,9 @@ private fun TorrentItemDetails(
 				torrent = torrent,
 				download = download,
 				pending = torrent.id in pendingDownloads,
-				onDownload = { onDownload(torrent) },
-				onCancel = { download?.let(onCancel) },
+				onDownload = { streaming -> onDownload(torrent, streaming) },
+				onStopped = { stopped -> download?.let { onStopped(it, stopped) } },
+				onDelete = { deleteFiles -> download?.let { onDelete(it, deleteFiles) } },
 				labels = labels,
 				modifier = Modifier
 					.padding(horizontal = 48.dp, vertical = Tokens.Space.space2xs)
@@ -483,14 +513,15 @@ private fun TagFilters(
 
 private val TagLabelWidth = 96.dp
 
-/** One version as a list row, in the style of the settings lists: selecting the row downloads it (or cancels the download). */
+/** One version as a list row, in the style of the settings lists: selecting it opens the download menu. */
 @Composable
 private fun TorrentRow(
 	torrent: TorrentDto,
 	download: DownloadDto?,
 	pending: Boolean,
-	onDownload: () -> Unit,
-	onCancel: () -> Unit,
+	onDownload: (streaming: Boolean) -> Unit,
+	onStopped: (stopped: Boolean) -> Unit,
+	onDelete: (deleteFiles: Boolean) -> Unit,
 	labels: TagLabels,
 	modifier: Modifier = Modifier,
 ) {
@@ -505,19 +536,24 @@ private fun TorrentRow(
 		pending -> R.string.torrents_adding
 		download == null -> R.string.torrents_download
 		download.isCompleted -> R.string.torrents_downloaded
-		else -> R.string.lbl_cancel
+		download.isPaused -> R.string.torrents_paused
+		else -> R.string.torrents_label_downloading
 	}
+	var menuOpen by remember { mutableStateOf(false) }
+
+	Box(modifier = modifier) {
+		TorrentActionsMenu(
+			expanded = menuOpen,
+			onDismissRequest = { menuOpen = false },
+			download = download,
+			onStopped = onStopped,
+			onDelete = onDelete,
+			onDownload = onDownload,
+		)
 
 	ListButton(
-		onClick = {
-			when {
-				pending -> Unit
-				download == null -> onDownload()
-				!download.isCompleted -> onCancel()
-				else -> Unit
-			}
-		},
-		modifier = modifier,
+		// Opens the menu: how to download it, or what to do with the download.
+		onClick = { if (!pending) menuOpen = true },
 		interactionSource = interactionSource,
 		colors = ListControlDefaults.colors(containerColor = JellyfinTheme.colorScheme.surface.copy(alpha = 0.6f)),
 		overlineContent = if (tags.isEmpty()) null else {
@@ -548,14 +584,15 @@ private fun TorrentRow(
 							.fillMaxWidth()
 							.height(4.dp),
 					)
-					Text(downloadStatus(download), style = JellyfinTheme.typography.listCaption.copy(color = JellyfinTheme.colorScheme.listCaption))
+					Text(torrentDownloadStatus(download), style = JellyfinTheme.typography.listCaption.copy(color = JellyfinTheme.colorScheme.listCaption))
 				}
 			}
 		},
 	)
+	}
 }
 
-/** What selecting the row does, drawn as a button that lights up with the row's focus. */
+/** What selecting the row opens a menu for, drawn as a button that lights up with the row's focus. */
 @Composable
 private fun RowAction(text: String, focused: Boolean) {
 	val colorScheme = JellyfinTheme.colorScheme
@@ -567,20 +604,4 @@ private fun RowAction(text: String, focused: Boolean) {
 			.background(if (focused) colorScheme.buttonFocused else colorScheme.button, ButtonDefaults.Shape)
 			.padding(horizontal = 16.dp, vertical = 8.dp),
 	)
-}
-
-@Composable
-private fun downloadStatus(download: DownloadDto): String {
-	val percent = String.format(Locale.US, "%.0f%%", download.progress * 100)
-	return when (download.state) {
-		DownloadDto.STATE_QUEUED -> stringResource(R.string.torrents_state_queued)
-		DownloadDto.STATE_PAUSED -> stringResource(R.string.torrents_state_paused, percent)
-		DownloadDto.STATE_DOWNLOADING -> listOfNotNull(
-			percent,
-			"${formatBytes(download.dlSpeed)}/s",
-			formatEta(download.etaSeconds)?.let { stringResource(R.string.torrents_eta, it) },
-		).joinToString(" · ")
-
-		else -> download.error ?: download.state
-	}
 }

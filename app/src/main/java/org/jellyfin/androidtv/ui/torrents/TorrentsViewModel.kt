@@ -64,6 +64,9 @@ class TorrentsViewModel(
 
 	fun libraryStatus(item: TorrentMovieDto, library: Map<String, LibraryStatus>) = repository.libraryStatus(item, library)
 
+	/** The Jellyfin library item for [item], when it is in the library. */
+	fun libraryItemId(item: TorrentMovieDto) = repository.libraryItemId(item)
+
 	fun refreshLibrary() {
 		viewModelScope.launch { repository.refreshLibrary() }
 	}
@@ -74,6 +77,34 @@ class TorrentsViewModel(
 	val qbitUsername get() = userPreferences[UserPreferences.qbittorrentUsername]
 	val qbitPassword get() = userPreferences[UserPreferences.qbittorrentPassword]
 	val tmdbApiKey get() = userPreferences[UserPreferences.tmdbApiKey]
+	val incompletePath get() = userPreferences[UserPreferences.torrentIncompletePath]
+
+	private val _defaultIncompletePath = MutableStateFlow("")
+
+	/** The folder used when [incompletePath] is empty, to show in the settings. */
+	val defaultIncompletePath: StateFlow<String> = _defaultIncompletePath.asStateFlow()
+
+	fun loadDefaultIncompletePath() {
+		viewModelScope.launch { _defaultIncompletePath.value = repository.defaultIncompleteFolder() }
+	}
+
+	private val _downloadTitles = MutableStateFlow<Map<String, TmdbInfo>>(emptyMap())
+
+	/** Posters and TMDB ids for the downloads row, by download hash. */
+	val downloadTitles: StateFlow<Map<String, TmdbInfo>> = _downloadTitles.asStateFlow()
+
+	/** Looks up the titles of [downloads] that aren't known yet. */
+	fun loadDownloadTitles(downloads: List<DownloadDto>) {
+		val missing = downloads.filter { it.hash !in _downloadTitles.value && !it.title.isNullOrBlank() }
+		if (missing.isEmpty()) return
+		viewModelScope.launch {
+			for (download in missing) {
+				val type = download.type ?: TorrentMovieDto.TYPE_MOVIE
+				val info = repository.findTitle(type, download.title.orEmpty(), download.year, download.tmdbId) ?: continue
+				_downloadTitles.update { it + (download.hash to info) }
+			}
+		}
+	}
 
 	// A fresh screen opens on the trending rows; coming back from a title keeps this view model and its search.
 	private fun initialState() = TorrentsUiState(
@@ -173,7 +204,8 @@ class TorrentsViewModel(
 		}
 	}
 
-	fun saveSettings(url: String, username: String, password: String, tmdbKey: String) {
+	fun saveSettings(url: String, username: String, password: String, tmdbKey: String, incompletePath: String) {
+		userPreferences[UserPreferences.torrentIncompletePath] = incompletePath.trim()
 		userPreferences[UserPreferences.qbittorrentUrl] = QbitClient.normalizeUrl(url)
 		userPreferences[UserPreferences.qbittorrentUsername] = username.trim()
 		userPreferences[UserPreferences.qbittorrentPassword] = password
@@ -182,12 +214,13 @@ class TorrentsViewModel(
 		loadRows()
 	}
 
-	fun download(item: TorrentMovieDto, torrent: TorrentDto) {
+	/** [streaming] downloads straight into the library, in playback order, instead of through the incomplete folder. */
+	fun download(item: TorrentMovieDto, torrent: TorrentDto, streaming: Boolean) {
 		if (torrent.id in _state.value.pendingDownloads) return
 		_state.update { it.copy(pendingDownloads = it.pendingDownloads + torrent.id) }
 		viewModelScope.launch {
 			try {
-				repository.startDownload(item, torrent)
+				repository.startDownload(item, torrent, streaming, incompletePath)
 			} catch (err: CancellationException) {
 				throw err
 			} catch (err: IOException) {
@@ -198,10 +231,18 @@ class TorrentsViewModel(
 		}
 	}
 
-	fun cancelDownload(download: DownloadDto) {
+	fun setDownloadStopped(download: DownloadDto, stopped: Boolean) = downloadAction {
+		repository.setDownloadStopped(download, stopped)
+	}
+
+	fun deleteDownload(download: DownloadDto, deleteFiles: Boolean) = downloadAction {
+		repository.deleteDownload(download, deleteFiles)
+	}
+
+	private fun downloadAction(action: suspend () -> Unit) {
 		viewModelScope.launch {
 			try {
-				repository.cancelDownload(download)
+				action()
 			} catch (err: CancellationException) {
 				throw err
 			} catch (err: IOException) {

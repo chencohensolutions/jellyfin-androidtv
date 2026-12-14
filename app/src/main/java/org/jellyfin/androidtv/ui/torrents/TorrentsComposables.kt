@@ -83,6 +83,9 @@ import org.jellyfin.androidtv.ui.base.button.Button
 import org.jellyfin.androidtv.ui.base.button.ButtonDefaults
 import org.jellyfin.androidtv.ui.base.list.ListButton
 import org.jellyfin.androidtv.ui.base.list.ListSection
+import org.jellyfin.androidtv.ui.base.popover.Popover
+import org.jellyfin.androidtv.ui.base.popover.PopoverMenu
+import org.jellyfin.androidtv.ui.base.popover.PopoverMenuItem
 import org.jellyfin.androidtv.ui.browsing.composable.inforow.InfoRowColors
 import org.jellyfin.androidtv.ui.composable.AsyncImage
 import org.jellyfin.androidtv.ui.composable.item.ItemCard
@@ -525,6 +528,70 @@ fun TorrentBadge(
 	)
 }
 
+/**
+ * What can be done with a version or a download, as a menu next to it: start it (through the incomplete folder, or
+ * streaming straight into the library), stop or resume it, or delete it with or without its files.
+ */
+@Composable
+fun TorrentActionsMenu(
+	expanded: Boolean,
+	onDismissRequest: () -> Unit,
+	download: DownloadDto?,
+	onStopped: (stopped: Boolean) -> Unit,
+	onDelete: (deleteFiles: Boolean) -> Unit,
+	alignment: Alignment = Alignment.BottomEnd,
+	onDownload: ((streaming: Boolean) -> Unit)? = null,
+	onOpen: (() -> Unit)? = null,
+) {
+	Popover(
+		expanded = expanded,
+		onDismissRequest = onDismissRequest,
+		alignment = alignment,
+	) {
+		PopoverMenu {
+			@Composable
+			fun item(label: Int, action: () -> Unit) = PopoverMenuItem(
+				onClick = {
+					onDismissRequest()
+					action()
+				},
+			) {
+				Text(stringResource(label))
+			}
+
+			if (onOpen != null) item(R.string.torrents_open) { onOpen() }
+			if (download == null && onDownload != null) {
+				item(R.string.torrents_download) { onDownload(false) }
+				item(R.string.torrents_download_streaming) { onDownload(true) }
+			}
+			if (download != null) {
+				if (download.isPaused) item(R.string.torrents_resume) { onStopped(false) }
+				else if (download.isActive) item(R.string.torrents_stop) { onStopped(true) }
+				item(R.string.torrents_delete_keep_files) { onDelete(false) }
+				item(R.string.torrents_delete_with_files) { onDelete(true) }
+			}
+		}
+	}
+}
+
+/** One line on where a download stands: progress, speed and time left, or its final state. */
+@Composable
+fun torrentDownloadStatus(download: DownloadDto): String {
+	val percent = String.format(Locale.US, "%.0f%%", download.progress * 100)
+	return when (download.state) {
+		DownloadDto.STATE_COMPLETED -> stringResource(R.string.torrents_downloaded)
+		DownloadDto.STATE_QUEUED -> stringResource(R.string.torrents_state_queued)
+		DownloadDto.STATE_PAUSED -> stringResource(R.string.torrents_state_paused, percent)
+		DownloadDto.STATE_DOWNLOADING -> listOfNotNull(
+			percent,
+			"${formatBytes(download.dlSpeed)}/s",
+			formatEta(download.etaSeconds)?.let { stringResource(R.string.torrents_eta, it) },
+		).joinToString(" · ")
+
+		else -> download.error ?: download.state
+	}
+}
+
 /** Buttons that are transparent until focused or active, like the buttons in the main toolbar. */
 @Composable
 fun TorrentToggleButtons(content: @Composable () -> Unit) {
@@ -603,7 +670,9 @@ fun TorrentSettingsDialog(
 	initialUsername: String,
 	initialPassword: String,
 	initialTmdbKey: String,
-	onSave: (url: String, username: String, password: String, tmdbKey: String) -> Unit,
+	initialIncompletePath: String,
+	defaultIncompletePath: String,
+	onSave: (url: String, username: String, password: String, tmdbKey: String, incompletePath: String) -> Unit,
 	onDismissRequest: () -> Unit,
 ) {
 	SettingsDialog(visible = visible, onDismissRequest = onDismissRequest) {
@@ -611,6 +680,7 @@ fun TorrentSettingsDialog(
 		var username by rememberSaveable { mutableStateOf(initialUsername) }
 		var password by rememberSaveable { mutableStateOf(initialPassword) }
 		var tmdbKey by rememberSaveable { mutableStateOf(initialTmdbKey) }
+		var incompletePath by rememberSaveable { mutableStateOf(initialIncompletePath) }
 
 		Column(
 			verticalArrangement = Arrangement.spacedBy(Tokens.Space.spaceXs),
@@ -647,8 +717,14 @@ fun TorrentSettingsDialog(
 				value = tmdbKey,
 				onValueChange = { tmdbKey = it },
 			)
+			TorrentTextInput(
+				label = stringResource(R.string.torrents_incomplete_folder),
+				value = incompletePath,
+				onValueChange = { incompletePath = it },
+				placeholder = defaultIncompletePath,
+			)
 			ListButton(
-				onClick = { onSave(url, username, password, tmdbKey) },
+				onClick = { onSave(url, username, password, tmdbKey, incompletePath) },
 				leadingContent = { Icon(ImageVector.vectorResource(R.drawable.ic_check), contentDescription = null) },
 				headingContent = { Text(stringResource(R.string.lbl_save)) },
 			)
