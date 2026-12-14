@@ -8,6 +8,7 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,7 +47,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -65,8 +65,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.ui.base.Badge
 import org.jellyfin.androidtv.ui.base.CircularProgressIndicator
@@ -337,14 +335,6 @@ fun PersonCard(person: PersonDto, onClick: () -> Unit, modifier: Modifier = Modi
 	}
 }
 
-/**
- * Scrolls [state] back to its start when something in this element gets focus. Headers can't be focused, so without this
- * they would stay scrolled away when moving back up to the first thing that can.
- */
-fun Modifier.scrollToStartOnFocus(state: LazyListState, scope: CoroutineScope) = onFocusChanged {
-	if (it.hasFocus) scope.launch { state.animateScrollToItem(0) }
-}
-
 private val FactsColumnWidth = 122.dp
 private val HeaderImageHeight = 180.dp
 
@@ -362,10 +352,15 @@ fun TorrentDetailsHeader(
 	infoRow: (@Composable RowScope.() -> Unit)? = null,
 	body: @Composable ColumnScope.() -> Unit,
 ) {
+	// The header takes focus so moving up always brings the top of the page back, like the summary on library item pages.
+	val interactionSource = remember { MutableInteractionSource() }
+	val focused by interactionSource.collectIsFocusedAsState()
+
 	Row(
 		horizontalArrangement = Arrangement.spacedBy(20.dp),
 		modifier = modifier
 			.fillMaxWidth()
+			.focusable(interactionSource = interactionSource)
 			.padding(start = 48.dp, end = 48.dp, top = 27.dp, bottom = 12.dp),
 	) {
 		Column(modifier = Modifier.weight(1f)) {
@@ -415,7 +410,13 @@ fun TorrentDetailsHeader(
 				}
 				Column(
 					verticalArrangement = Arrangement.spacedBy(Tokens.Space.spaceSm),
-					modifier = Modifier.weight(1f),
+					modifier = Modifier
+						.weight(1f)
+						.background(
+							color = if (focused) JellyfinTheme.colorScheme.listButtonFocused.copy(alpha = 0.7f) else Color.Transparent,
+							shape = JellyfinTheme.shapes.small,
+						)
+						.padding(Tokens.Space.spaceSm),
 					content = body,
 				)
 			}
@@ -499,28 +500,48 @@ fun TorrentToggleButtons(content: @Composable () -> Unit) {
 	)
 }
 
+/**
+ * A filter button. The selected one keeps a check mark and its own color, so it stays recognisable while it has focus too.
+ * [count] is how many results choosing it would leave.
+ */
 @Composable
 fun TorrentToggleButton(
 	text: String,
 	selected: Boolean,
 	onClick: () -> Unit,
 	modifier: Modifier = Modifier,
+	count: Int? = null,
 ) {
 	Button(
 		onClick = onClick,
-		modifier = modifier,
+		modifier = modifier.alpha(if (count == 0 && !selected) EMPTY_FILTER_ALPHA else 1f),
 		colors = if (selected) {
 			ButtonDefaults.colors(
-				containerColor = JellyfinTheme.colorScheme.buttonActive,
-				contentColor = JellyfinTheme.colorScheme.onButtonActive,
+				containerColor = JellyfinTheme.colorScheme.badge,
+				contentColor = Color.White,
 			)
 		} else {
 			ButtonDefaults.colors()
 		},
 	) {
+		if (selected) {
+			Icon(
+				imageVector = ImageVector.vectorResource(R.drawable.ic_check),
+				contentDescription = null,
+				modifier = Modifier.size(14.dp),
+			)
+			Spacer(Modifier.width(6.dp))
+		}
 		Text(text)
+		if (count != null) {
+			Spacer(Modifier.width(6.dp))
+			Text(count.toString(), fontSize = 11.sp, modifier = Modifier.alpha(COUNT_ALPHA))
+		}
 	}
 }
+
+private const val EMPTY_FILTER_ALPHA = 0.45f
+private const val COUNT_ALPHA = 0.7f
 
 @Composable
 fun TorrentProgressBar(progress: Float, modifier: Modifier = Modifier) {

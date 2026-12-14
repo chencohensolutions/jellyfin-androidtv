@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,14 +22,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -140,13 +137,55 @@ class TorrentMovieFragment : Fragment() {
 /** A tag group the torrent list can be filtered by. */
 private enum class TagGroup { SEASON, RESOLUTION, SOURCE, HDR, CODEC }
 
-private fun TorrentDto.tag(group: TagGroup): String? = when (group) {
-	TagGroup.SEASON -> parsed.season.takeIf { it > 0 }?.let { "S%02d".format(Locale.US, it) }
-	TagGroup.RESOLUTION -> parsed.resolution
-	TagGroup.SOURCE -> parsed.source
-	TagGroup.HDR -> parsed.hdr?.takeIf { it.isNotBlank() } ?: "SDR"
-	TagGroup.CODEC -> parsed.codec
-}?.takeIf { it.isNotBlank() }
+/** Display names for the tags that aren't taken from the release name as they are. */
+private data class TagLabels(val hdr: Map<HdrFormat, String>, val sdr: String)
+
+/** The same names the library's info row uses for these formats. */
+@Composable
+private fun rememberTagLabels(): TagLabels {
+	val hdr = mapOf(
+		HdrFormat.DOLBY_VISION to stringResource(R.string.dolby_vision),
+		HdrFormat.HDR10_PLUS to stringResource(R.string.hdr10_plus),
+		HdrFormat.HDR10 to stringResource(R.string.hdr10),
+		HdrFormat.HLG to stringResource(R.string.hlg),
+		HdrFormat.HDR to stringResource(R.string.torrents_tag_hdr),
+	)
+	val sdr = stringResource(R.string.sdr)
+	return remember(hdr, sdr) { TagLabels(hdr, sdr) }
+}
+
+/** A torrent's tags in [group]. HDR can give several: a Dolby Vision release with an HDR10 layer has both. */
+private fun TorrentDto.tags(group: TagGroup, labels: TagLabels): List<String> = when (group) {
+	TagGroup.SEASON -> listOfNotNull(parsed.season.takeIf { it > 0 }?.let { "S%02d".format(Locale.US, it) })
+	TagGroup.RESOLUTION -> listOfNotNull(parsed.resolution)
+	TagGroup.SOURCE -> listOfNotNull(parsed.source)
+	TagGroup.HDR -> parsed.hdrFormats.mapNotNull { labels.hdr[it] }.ifEmpty { listOf(labels.sdr) }
+	TagGroup.CODEC -> listOfNotNull(parsed.codec)
+}.filter { it.isNotBlank() }
+
+private val TagGroup.label
+	get() = when (this) {
+		TagGroup.SEASON -> R.string.torrents_tag_season
+		TagGroup.RESOLUTION -> R.string.torrents_tag_resolution
+		TagGroup.SOURCE -> R.string.torrents_tag_source
+		TagGroup.HDR -> R.string.torrents_tag_hdr
+		TagGroup.CODEC -> R.string.torrents_tag_codec
+	}
+
+/** One choice in a tag group, with how many versions it would leave given the choices made in the other groups. */
+private data class TagOption(val value: String, val count: Int)
+
+private fun tagOptions(
+	torrents: List<TorrentDto>,
+	selected: Map<TagGroup, String>,
+	labels: TagLabels,
+): Map<TagGroup, List<TagOption>> = TagGroup.entries.associateWith { group ->
+	val others = selected - group
+	val pool = torrents.filter { t -> others.all { (other, value) -> value in t.tags(other, labels) } }
+	torrents.flatMap { it.tags(group, labels) }.distinct().sorted().map { value ->
+		TagOption(value, pool.count { value in it.tags(group, labels) })
+	}
+}.filterValues { it.size > 1 } // a filter with one option filters nothing
 
 /** Versions shown before "Show all": enough to pick from without pushing the cast off the page. */
 private const val COLLAPSED_VERSIONS = 5
@@ -174,12 +213,13 @@ private fun TorrentItemDetails(
 	// Selected tag per group; a torrent is shown when it matches every selected tag.
 	var selected by remember(item.key) { mutableStateOf(mapOf<TagGroup, String>()) }
 	var showAll by remember(item.key) { mutableStateOf(false) }
-	val torrents = item.torrentList.filter { t -> selected.all { (group, value) -> t.tag(group) == value } }
+	val labels = rememberTagLabels()
+	val torrents = remember(item.torrentList, selected, labels) {
+		item.torrentList.filter { t -> selected.all { (group, value) -> value in t.tags(group, labels) } }
+	}
 	val collapsed = !showAll && torrents.size > COLLAPSED_VERSIONS + 1
 	val visibleTorrents = if (collapsed) torrents.take(COLLAPSED_VERSIONS) else torrents
-	val tagOptions = TagGroup.entries.associateWith { group ->
-		item.torrentList.mapNotNull { it.tag(group) }.distinct().sorted()
-	}.filterValues { it.size > 1 } // a filter with one option filters nothing
+	val tagOptions = remember(item.torrentList, selected, labels) { tagOptions(item.torrentList, selected, labels) }
 
 	// Start on the best version as soon as there is one, so one press downloads it; until then on the first thing to select.
 	val hasTorrents = item.torrentList.isNotEmpty()
@@ -202,11 +242,7 @@ private fun TorrentItemDetails(
 			d.writers.orEmpty() + d.producers.orEmpty()
 	}.orEmpty()
 
-	val listState = rememberLazyListState()
-	val scope = rememberCoroutineScope()
-
 	LazyColumn(
-		state = listState,
 		contentPadding = PaddingValues(bottom = 27.dp),
 		modifier = Modifier
 			.fillMaxSize()
@@ -241,30 +277,13 @@ private fun TorrentItemDetails(
 					Text(stringResource(R.string.torrents_no_versions), fontSize = 14.sp, color = JellyfinTheme.colorScheme.listCaption)
 				}
 				if (tagOptions.isNotEmpty()) {
-					TorrentToggleButtons {
-						FlowRow(
-							horizontalArrangement = Arrangement.spacedBy(Tokens.Space.spaceXs),
-							verticalArrangement = Arrangement.spacedBy(Tokens.Space.spaceXs),
-							modifier = Modifier
-								.scrollToStartOnFocus(listState, scope)
-								.focusRestorer()
-								.focusGroup(),
-						) {
-							tagOptions.entries.forEachIndexed { index, (group, values) ->
-								if (index > 0) Spacer(Modifier.width(12.dp))
-								values.forEach { value ->
-									val isSelected = selected[group] == value
-									TorrentToggleButton(
-										text = value,
-										selected = isSelected,
-										onClick = {
-											selected = if (isSelected) selected - group else selected + (group to value)
-										},
-									)
-								}
-							}
-						}
-					}
+					TagFilters(
+						options = tagOptions,
+						selected = selected,
+						onSelect = { group, value ->
+							selected = if (selected[group] == value) selected - group else selected + (group to value)
+						},
+					)
 				}
 			}
 		}
@@ -277,15 +296,11 @@ private fun TorrentItemDetails(
 				pending = torrent.id in pendingDownloads,
 				onDownload = { onDownload(torrent) },
 				onCancel = { download?.let(onCancel) },
+				labels = labels,
 				modifier = Modifier
 					.padding(horizontal = 48.dp, vertical = Tokens.Space.space2xs)
 					.then(
 						when (index) {
-							// Without filters above it, the first version is what brings the header back.
-							0 if tagOptions.isEmpty() -> Modifier
-								.scrollToStartOnFocus(listState, scope)
-								.focusRequester(firstVersionFocus)
-
 							0 -> Modifier.focusRequester(firstVersionFocus)
 							COLLAPSED_VERSIONS -> Modifier.focusRequester(expandedVersionFocus)
 							else -> Modifier
@@ -417,6 +432,55 @@ private fun ItemHeader(
 	}
 }
 
+/** The tag filters, one labelled row per group; each choice shows how many versions it would leave. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagFilters(
+	options: Map<TagGroup, List<TagOption>>,
+	selected: Map<TagGroup, String>,
+	onSelect: (TagGroup, String) -> Unit,
+) {
+	Column(
+		verticalArrangement = Arrangement.spacedBy(Tokens.Space.space2xs),
+		modifier = Modifier
+			.fillMaxWidth()
+			.background(JellyfinTheme.colorScheme.surface.copy(alpha = 0.6f), JellyfinTheme.shapes.large)
+			.padding(horizontal = 12.dp, vertical = Tokens.Space.spaceSm)
+			.focusRestorer()
+			.focusGroup(),
+	) {
+		TorrentToggleButtons {
+			options.forEach { (group, values) ->
+				Row(verticalAlignment = Alignment.CenterVertically) {
+					Text(
+						text = stringResource(group.label).uppercase(),
+						style = JellyfinTheme.typography.listOverline.copy(color = JellyfinTheme.colorScheme.listCaption),
+						maxLines = 1,
+						overflow = TextOverflow.Ellipsis,
+						modifier = Modifier.width(TagLabelWidth),
+					)
+					FlowRow(
+						horizontalArrangement = Arrangement.spacedBy(Tokens.Space.spaceXs),
+						verticalArrangement = Arrangement.spacedBy(Tokens.Space.spaceXs),
+						modifier = Modifier.weight(1f),
+					) {
+						values.forEach { option ->
+							TorrentToggleButton(
+								text = option.value,
+								selected = selected[group] == option.value,
+								onClick = { onSelect(group, option.value) },
+								count = option.count,
+							)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+private val TagLabelWidth = 96.dp
+
 /** One version as a list row, in the style of the settings lists: selecting the row downloads it (or cancels the download). */
 @Composable
 private fun TorrentRow(
@@ -425,12 +489,16 @@ private fun TorrentRow(
 	pending: Boolean,
 	onDownload: () -> Unit,
 	onCancel: () -> Unit,
+	labels: TagLabels,
 	modifier: Modifier = Modifier,
 ) {
 	val interactionSource = remember { MutableInteractionSource() }
 	val focused by interactionSource.collectIsFocusedAsState()
-	val tags = listOfNotNull(torrent.episode, torrent.parsed.resolution, torrent.parsed.source, torrent.parsed.hdr, torrent.parsed.codec)
-		.filter { it.isNotBlank() }
+	val tags = (
+		listOfNotNull(torrent.episode, torrent.parsed.resolution, torrent.parsed.source) +
+			torrent.parsed.hdrFormats.mapNotNull { labels.hdr[it] } +
+			listOfNotNull(torrent.parsed.codec)
+		).filter { it.isNotBlank() }
 	val action = when {
 		pending -> R.string.torrents_adding
 		download == null -> R.string.torrents_download

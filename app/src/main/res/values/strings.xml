@@ -73,6 +73,11 @@
         <item quantity="one">Show %1$d version</item>
         <item quantity="other">Show all %1$d versions</item>
     </plurals>
+    <string name="torrents_tag_season">Season</string>
+    <string name="torrents_tag_resolution">Resolution</string>
+    <string name="torrents_tag_source">Source</string>
+    <string name="torrents_tag_hdr">HDR</string>
+    <string name="torrents_tag_codec">Codec</string>
     <string name="torrents_setup">Add your qBittorrent Web UI address to search and download torrents from here.</string>
     <string name="torrents_empty">Search for a movie or TV show to see torrents from your qBittorrent search plugins.</string>
     <string name="torrents_error">Error: %1$s</string>

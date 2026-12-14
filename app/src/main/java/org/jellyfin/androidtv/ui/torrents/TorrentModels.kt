@@ -73,6 +73,9 @@ data class DetailsDto(
 	val imdbId: String? = null,
 )
 
+/** A dynamic range format a release can carry; one release often has several, e.g. Dolby Vision with an HDR10 fallback. */
+enum class HdrFormat { DOLBY_VISION, HDR10_PLUS, HDR10, HLG, HDR }
+
 /** What [ReleaseParser] reads from a release name. */
 data class ParsedInfo(
 	val title: String = "",
@@ -85,6 +88,19 @@ data class ParsedInfo(
 	val codec: String? = null,
 	val hdr: String? = null,
 ) {
+	/** Every format named in [hdr], in a fixed order; empty for SDR. */
+	val hdrFormats: List<HdrFormat>
+		get() {
+			val parts = hdr?.uppercase()?.split(' ').orEmpty()
+			return listOfNotNull(
+				HdrFormat.DOLBY_VISION.takeIf { "DV" in parts },
+				HdrFormat.HDR10_PLUS.takeIf { "HDR10+" in parts },
+				HdrFormat.HDR10.takeIf { "HDR10" in parts },
+				HdrFormat.HLG.takeIf { "HLG" in parts },
+				HdrFormat.HDR.takeIf { "HDR" in parts },
+			)
+		}
+
 	/** "DV HDR", "DV", "HDR" or null for SDR; the label shown on result cards. */
 	val hdrLabel: String?
 		get() {

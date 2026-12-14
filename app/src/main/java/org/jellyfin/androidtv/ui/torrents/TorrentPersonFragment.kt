@@ -9,13 +9,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -112,7 +111,11 @@ private fun PersonDetails(
 		// The department they're known for comes first.
 		.sortedByDescending { (department, _) -> department.tmdbName.equals(person.knownFor, ignoreCase = true) }
 
-	LaunchedEffect(person.id) { runCatching { firstFocus.requestFocus() } }
+	// Start on the first row of titles; the header above it can be reached by moving up.
+	LaunchedEffect(person.id) {
+		withFrameNanos { }
+		runCatching { firstFocus.requestFocus() }
+	}
 
 	val facts = listOfNotNull(
 		person.knownFor?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.torrents_known_for) to it },
@@ -120,15 +123,10 @@ private fun PersonDetails(
 		person.placeOfBirth?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.torrents_birthplace) to it },
 	)
 
-	val listState = rememberLazyListState()
-	val scope = rememberCoroutineScope()
-
 	LazyColumn(
-		state = listState,
 		contentPadding = PaddingValues(bottom = 27.dp),
 		modifier = Modifier
 			.fillMaxSize()
-			.focusRequester(firstFocus)
 			.focusRestorer()
 			.focusGroup(),
 	) {
@@ -148,8 +146,7 @@ private fun PersonDetails(
 			item(key = department.name) {
 				TorrentCardRow(
 					title = "${stringResource(department.label)} (${credits.size})",
-					// The first row brings the header back into view.
-					modifier = if (index == 0) Modifier.scrollToStartOnFocus(listState, scope) else Modifier,
+					modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
 				) {
 					items(credits, key = { it.info.mediaType + it.info.id }) { credit ->
 						CreditCard(
