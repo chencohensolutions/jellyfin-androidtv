@@ -69,6 +69,11 @@
     <string name="torrents_qbit_username">Username</string>
     <string name="torrents_qbit_password">Password</string>
     <string name="torrents_tmdb_key">Own TMDB API key (optional, Jellyfin\'s is used by default)</string>
+    <plurals name="torrents_show_all">
+        <item quantity="one">Show %1$d version</item>
+        <item quantity="other">Show all %1$d versions</item>
+    </plurals>
+    <string name="torrents_setup">Add your qBittorrent Web UI address to search and download torrents from here.</string>
     <string name="torrents_empty">Search for a movie or TV show to see torrents from your qBittorrent search plugins.</string>
     <string name="torrents_error">Error: %1$s</string>
     <string name="torrents_not_found">This title is no longer in the search results. Search again.</string>
