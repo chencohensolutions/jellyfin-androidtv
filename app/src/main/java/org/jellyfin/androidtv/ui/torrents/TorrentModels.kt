@@ -85,9 +85,9 @@ data class ParsedInfo(
 	val codec: String? = null,
 	val hdr: String? = null,
 ) {
-	/** Each HDR format on its own: "DV", "HDR", "HDR10", "HDR10+"; empty for SDR. */
+	/** Each HDR format on its own, named like the library's tags: "Dolby Vision", "HDR10", "HDR10+", "HLG", "HDR"; empty for SDR. */
 	val hdrTags: List<String>
-		get() = hdr?.split(' ')?.filter { it.isNotBlank() }.orEmpty()
+		get() = hdr?.split(' ')?.filter { it.isNotBlank() }?.map { if (it == "DV") DOLBY_VISION else it }.orEmpty()
 
 	/** "DV HDR", "DV", "HDR" or null for SDR; the label shown on result cards. */
 	val hdrLabel: String?
@@ -122,6 +122,11 @@ data class ParsedInfo(
 			"DV", "HDR" -> 2
 			else -> 0
 		}
+
+	companion object {
+		/** The library's name for Dolby Vision (R.string.dolby_vision). */
+		const val DOLBY_VISION = "Dolby Vision"
+	}
 
 	private val sourceRank
 		get() = when (source) {

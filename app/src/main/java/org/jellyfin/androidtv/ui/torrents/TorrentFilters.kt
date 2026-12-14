@@ -4,7 +4,7 @@ import java.util.Locale
 
 /** A tag group the version list of a title page can be filtered by. */
 enum class TagGroup(
-	/** Whether a torrent can have more than one tag of this group, e.g. "DV" and "HDR10+". */
+	/** Whether a torrent can have more than one tag of this group, e.g. "Dolby Vision" and "HDR10+". */
 	val multiValue: Boolean = false,
 ) {
 	SEASON, RESOLUTION, SOURCE, HDR(multiValue = true), CODEC;
@@ -24,7 +24,7 @@ enum class TagGroup(
 	companion object {
 		const val SDR = "SDR"
 		private val SOURCE_ORDER = listOf("Remux", "BluRay", "WEB-DL", "WEBRip")
-		private val HDR_ORDER = listOf("DV", "HDR", "HDR10", "HDR10+", SDR)
+		private val HDR_ORDER = listOf(ParsedInfo.DOLBY_VISION, "HDR10+", "HDR10", "HLG", "HDR", SDR)
 	}
 }
 
@@ -39,7 +39,7 @@ fun TorrentDto.tags(group: TagGroup): List<String> = when (group) {
 
 /**
  * Selected filter tags per group. A torrent is shown when it has every selected tag. Groups whose torrents have one tag
- * each allow one selection; HDR allows several ("DV" + "HDR10+"), except that "SDR" excludes the others.
+ * each allow one selection; HDR allows several ("Dolby Vision" + "HDR10+"), except that "SDR" excludes the others.
  */
 data class TagSelection(val selected: Map<TagGroup, Set<String>> = emptyMap()) {
 	fun isSelected(group: TagGroup, value: String) = value in selected[group].orEmpty()
