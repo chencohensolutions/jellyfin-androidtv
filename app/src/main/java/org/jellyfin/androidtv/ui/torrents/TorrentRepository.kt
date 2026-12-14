@@ -16,7 +16,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.ApiClient
@@ -56,9 +58,36 @@ class TorrentRepository(
 	 * Runs a qBittorrent search and groups the results. [onUpdate] gets the grouped items
 	 * every time new results arrive, so the screen fills in while plugins are still searching.
 	 */
-	suspend fun search(query: String, onUpdate: (List<TorrentMovieDto>) -> Unit): List<TorrentMovieDto> = coroutineScope {
-		val id = qbit.startSearch(query)
+	suspend fun search(
+		query: String,
+		quality: TorrentQuality,
+		onUpdate: (List<TorrentMovieDto>) -> Unit,
+	): List<TorrentMovieDto> = coroutineScope {
 		val torrents = linkedMapOf<String, TorrentDto>()
+		val lock = Mutex()
+		// One qBittorrent search per pattern (e.g. "dune 1080p" and "dune 2160p"), run together and merged.
+		quality.patterns(query).map { pattern ->
+			async {
+				runSearch(pattern) { batch ->
+					lock.withLock {
+						addResults(batch.filter { quality.accepts(ReleaseParser.parse(it.fileName)) }, torrents)
+						val items = groupAndStore(torrents.values.toList())
+						_lastSearch.value = query to items.map { it.key }
+						onUpdate(items)
+					}
+				}
+			}
+		}.awaitAll()
+		lock.withLock {
+			val items = groupAndStore(torrents.values.toList())
+			_lastSearch.value = query to items.map { it.key }
+			items
+		}
+	}
+
+	/** Runs one qBittorrent search job and hands each new batch of results to [onBatch]. */
+	private suspend fun runSearch(pattern: String, onBatch: suspend (List<QbitSearchResult>) -> Unit) {
+		val id = qbit.startSearch(pattern)
 		var offset = 0
 		try {
 			val deadline = System.currentTimeMillis() + SEARCH_TIMEOUT.inWholeMilliseconds
@@ -66,21 +95,13 @@ class TorrentRepository(
 				val running = qbit.isSearchRunning(id)
 				val batch = qbit.searchResults(id, offset)
 				offset += batch.size
-				if (batch.isNotEmpty()) {
-					addResults(batch, torrents)
-					val items = groupAndStore(torrents.values.toList())
-					_lastSearch.value = query to items.map { it.key }
-					onUpdate(items)
-				}
+				if (batch.isNotEmpty()) onBatch(batch)
 				if (!running || System.currentTimeMillis() > deadline) break
 				delay(SEARCH_POLL)
 			}
 		} finally {
 			withContext(NonCancellable) { qbit.stopAndDeleteSearch(id) }
 		}
-		val items = groupAndStore(torrents.values.toList())
-		_lastSearch.value = query to items.map { it.key }
-		items
 	}
 
 	private suspend fun addResults(batch: List<QbitSearchResult>, into: MutableMap<String, TorrentDto>) {

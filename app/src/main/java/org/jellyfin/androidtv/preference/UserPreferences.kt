@@ -17,6 +17,7 @@ import org.jellyfin.androidtv.preference.constant.WatchedIndicatorBehavior
 import org.jellyfin.androidtv.preference.constant.ZoomMode
 import org.jellyfin.androidtv.ui.playback.segment.MediaSegmentAction
 import org.jellyfin.androidtv.ui.playback.segment.toMediaSegmentActionsString
+import org.jellyfin.androidtv.ui.torrents.TorrentQuality
 import org.jellyfin.preference.booleanPreference
 import org.jellyfin.preference.enumPreference
 import org.jellyfin.preference.floatPreference
@@ -112,6 +113,11 @@ class UserPreferences(context: Context) : SharedPreferenceStore(
 		 * qBittorrent Web UI address, e.g. http://192.168.1.10:9092
 		 */
 		var qbittorrentUrl = stringPreference("qbittorrent_url", "")
+
+		/**
+		 * Which resolutions a torrent search looks for
+		 */
+		var torrentQuality = enumPreference("torrent_quality", TorrentQuality.HD)
 
 		/**
 		 * qBittorrent Web UI username

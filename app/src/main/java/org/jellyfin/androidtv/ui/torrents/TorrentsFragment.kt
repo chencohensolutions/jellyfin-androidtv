@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -89,6 +90,7 @@ class TorrentsFragment : Fragment() {
 				state = state,
 				showFilters = state.configured && !showSettings,
 				onFilter = viewModel::setTypeFilter,
+				onQuality = viewModel::setQuality,
 				onSettings = { showSettings = !showSettings },
 			)
 
@@ -164,6 +166,7 @@ private fun HeaderRow(
 	state: TorrentsUiState,
 	showFilters: Boolean,
 	onFilter: (TorrentTypeFilter) -> Unit,
+	onQuality: (TorrentQuality) -> Unit,
 	onSettings: () -> Unit,
 ) {
 	val activeColors = ButtonDefaults.colors(
@@ -188,6 +191,20 @@ private fun HeaderRow(
 		if (state.searching) CircularProgressIndicator(modifier = Modifier.size(20.dp))
 		Spacer(Modifier.weight(1f))
 		if (showFilters) {
+			TorrentQuality.entries.forEach { quality ->
+				val label = when (quality) {
+					TorrentQuality.HD -> R.string.torrents_quality_hd
+					TorrentQuality.UHD -> R.string.torrents_quality_uhd
+					TorrentQuality.ANY -> R.string.torrents_quality_any
+				}
+				Button(
+					onClick = { onQuality(quality) },
+					colors = if (state.quality == quality) activeColors else ButtonDefaults.colors(),
+				) {
+					Text(stringResource(label))
+				}
+			}
+			Spacer(Modifier.width(12.dp))
 			TorrentTypeFilter.entries.forEach { filter ->
 				val label = when (filter) {
 					TorrentTypeFilter.ALL -> R.string.torrents_filter_all

@@ -170,3 +170,19 @@ data class TorrentMovieDto(
 		const val TYPE_TV = "tv"
 	}
 }
+
+/** Which resolutions a search looks for. Each pattern is a separate qBittorrent search; results are merged. */
+enum class TorrentQuality(private val suffixes: List<String>, private val resolutions: Set<String>?) {
+	/** 1080p and 2160p: "<query> 1080p" and "<query> 2160p". */
+	HD(listOf("1080p", "2160p"), setOf("1080p", "2160p")),
+
+	/** 2160p only; also searches "4K" because many releases are only labelled that way. */
+	UHD(listOf("2160p", "4k"), setOf("2160p")),
+
+	/** The plain query, every resolution. */
+	ANY(listOf(""), null);
+
+	fun patterns(query: String) = suffixes.map { "$query $it".trim() }
+
+	fun accepts(info: ParsedInfo) = resolutions == null || info.resolution in resolutions
+}

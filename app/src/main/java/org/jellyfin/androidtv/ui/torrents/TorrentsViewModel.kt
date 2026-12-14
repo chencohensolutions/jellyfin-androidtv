@@ -21,6 +21,7 @@ data class TorrentsUiState(
 	val searchQuery: String = "",
 	val searching: Boolean = false,
 	val typeFilter: TorrentTypeFilter = TorrentTypeFilter.ALL,
+	val quality: TorrentQuality = TorrentQuality.HD,
 	/** The item shown on the details screen. */
 	val detail: TorrentMovieDto? = null,
 	val detailLoading: Boolean = false,
@@ -62,6 +63,7 @@ class TorrentsViewModel(
 		val items = repository.items.value
 		return TorrentsUiState(
 			configured = repository.isConfigured,
+			quality = userPreferences[UserPreferences.torrentQuality],
 			searchQuery = last?.first.orEmpty(),
 			results = last?.second?.mapNotNull { items[it] }.orEmpty(),
 		)
@@ -71,6 +73,14 @@ class TorrentsViewModel(
 		_state.update { it.copy(typeFilter = filter) }
 	}
 
+	/** Remembers the choice and searches again with it. */
+	fun setQuality(quality: TorrentQuality) {
+		if (quality == _state.value.quality) return
+		userPreferences[UserPreferences.torrentQuality] = quality
+		_state.update { it.copy(quality = quality) }
+		_state.value.searchQuery.takeIf { it.isNotEmpty() }?.let(::search)
+	}
+
 	fun search(query: String) {
 		val text = query.trim()
 		if (text.isEmpty()) return
@@ -78,7 +88,7 @@ class TorrentsViewModel(
 		_state.update { it.copy(searchQuery = text, searching = true, results = emptyList(), error = null) }
 		searchJob = viewModelScope.launch {
 			try {
-				val results = repository.search(text) { partial -> _state.update { it.copy(results = partial) } }
+				val results = repository.search(text, _state.value.quality) { partial -> _state.update { it.copy(results = partial) } }
 				_state.update { it.copy(searching = false, results = results) }
 			} catch (err: CancellationException) {
 				throw err
