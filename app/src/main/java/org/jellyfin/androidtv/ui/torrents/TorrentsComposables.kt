@@ -2,6 +2,7 @@ package org.jellyfin.androidtv.ui.torrents
 
 import android.widget.ImageView
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -9,6 +10,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -333,6 +338,35 @@ fun PersonCard(person: PersonDto, onClick: () -> Unit, modifier: Modifier = Modi
 			subtitle = person.character?.takeIf { it.isNotBlank() }?.let { text -> { CardText(text, focused) } },
 		)
 	}
+}
+
+/**
+ * Scrolls only as far as needed to show the focused element with [margin] around it. On TV, Compose otherwise pins the
+ * focused element 30% from the top, so the page moves on every press, even between elements that are already in view.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private class KeepInViewSpec(private val margin: Float) : BringIntoViewSpec {
+	override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+		// An element taller than the page lines up with its top.
+		if (size >= containerSize) return offset
+		val space = margin.coerceAtMost((containerSize - size) / 2)
+		val before = offset - space
+		val after = offset + size - (containerSize - space)
+		return when {
+			before < 0 -> before
+			after > 0 -> after
+			else -> 0f
+		}
+	}
+}
+
+/** Makes the lists in [content] scroll only when the focused element would otherwise leave the screen. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun TorrentSteadyScroll(content: @Composable () -> Unit) {
+	val margin = with(LocalDensity.current) { 72.dp.toPx() }
+	val spec = remember(margin) { KeepInViewSpec(margin) }
+	CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
 }
 
 private val FactsColumnWidth = 122.dp

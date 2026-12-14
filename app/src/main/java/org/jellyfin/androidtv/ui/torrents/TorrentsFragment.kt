@@ -102,91 +102,93 @@ class TorrentsFragment : Fragment() {
 
 		// Base Text falls back to black without a style color; use the theme's text color on the dark background.
 		ProvideTextStyle(LocalTextStyle.current.copy(color = JellyfinTheme.colorScheme.onBackground)) {
-			Column(modifier = Modifier.fillMaxSize()) {
-				MainToolbar(MainToolbarActiveButton.Torrents)
+			TorrentSteadyScroll {
+				Column(modifier = Modifier.fillMaxSize()) {
+					MainToolbar(MainToolbarActiveButton.Torrents)
 
-				if (state.configured) {
-					SearchRow(
-						query = query,
-						onQueryChange = { query = it },
-						onSubmit = {
-							viewModel.search(query)
-							// Move focus off the text field so TV keyboards close.
-							runCatching { contentFocusRequester.requestFocus() }
-						},
-						quality = state.quality,
-						onQuality = viewModel::setQuality,
-						onSettings = { showSettings = true },
-					)
-				}
+					if (state.configured) {
+						SearchRow(
+							query = query,
+							onQueryChange = { query = it },
+							onSubmit = {
+								viewModel.search(query)
+								// Move focus off the text field so TV keyboards close.
+								runCatching { contentFocusRequester.requestFocus() }
+							},
+							quality = state.quality,
+							onQuality = viewModel::setQuality,
+							onSettings = { showSettings = true },
+						)
+					}
 
-				val searchActive = state.searchQuery.isNotEmpty()
-				if (state.configured && searchActive) {
-					ResultsHeader(
-						state = state,
-						onFilter = viewModel::setTypeFilter,
-						onClear = {
-							query = ""
-							viewModel.clearSearch()
-						},
-					)
-				}
-
-				Box(
-					modifier = Modifier
-						.fillMaxSize()
-						.focusRequester(contentFocusRequester)
-						.focusGroup(),
-				) {
-					when {
-						!state.configured -> TorrentMessage(
-							text = stringResource(R.string.torrents_setup),
-							action = {
-								Button(onClick = { showSettings = true }, modifier = Modifier.autoFocus()) {
-									Text(stringResource(R.string.torrents_server_button))
-								}
+					val searchActive = state.searchQuery.isNotEmpty()
+					if (state.configured && searchActive) {
+						ResultsHeader(
+							state = state,
+							onFilter = viewModel::setTypeFilter,
+							onClear = {
+								query = ""
+								viewModel.clearSearch()
 							},
 						)
+					}
 
-						state.visibleItems.isNotEmpty() -> ResultsGrid(
-							state = state,
-							downloads = downloads,
-							libraryStatus = { viewModel.libraryStatus(it, library) },
-							onFocus = { focusedItem = it },
-							onOpen = onOpen,
-						)
+					Box(
+						modifier = Modifier
+							.fillMaxSize()
+							.focusRequester(contentFocusRequester)
+							.focusGroup(),
+					) {
+						when {
+							!state.configured -> TorrentMessage(
+								text = stringResource(R.string.torrents_setup),
+								action = {
+									Button(onClick = { showSettings = true }, modifier = Modifier.autoFocus()) {
+										Text(stringResource(R.string.torrents_server_button))
+									}
+								},
+							)
 
-						state.error != null -> TorrentMessage(stringResource(R.string.torrents_error, state.error.orEmpty()))
+							state.visibleItems.isNotEmpty() -> ResultsGrid(
+								state = state,
+								downloads = downloads,
+								libraryStatus = { viewModel.libraryStatus(it, library) },
+								onFocus = { focusedItem = it },
+								onOpen = onOpen,
+							)
 
-						state.searching -> TorrentMessage(stringResource(R.string.torrents_searching), loading = true)
+							state.error != null -> TorrentMessage(stringResource(R.string.torrents_error, state.error.orEmpty()))
 
-						searchActive -> TorrentMessage(stringResource(R.string.torrents_no_results))
+							state.searching -> TorrentMessage(stringResource(R.string.torrents_searching), loading = true)
 
-						state.rows.isNotEmpty() -> DiscoverRows(
-							rows = state.rows,
-							downloads = downloads,
-							libraryStatus = { viewModel.libraryStatus(it, library) },
-							onFocus = { focusedItem = it },
-							onOpen = onOpen,
-						)
+							searchActive -> TorrentMessage(stringResource(R.string.torrents_no_results))
 
-						else -> TorrentMessage(stringResource(R.string.torrents_empty))
+							state.rows.isNotEmpty() -> DiscoverRows(
+								rows = state.rows,
+								downloads = downloads,
+								libraryStatus = { viewModel.libraryStatus(it, library) },
+								onFocus = { focusedItem = it },
+								onOpen = onOpen,
+							)
+
+							else -> TorrentMessage(stringResource(R.string.torrents_empty))
+						}
 					}
 				}
-			}
 
-			TorrentSettingsDialog(
-				visible = showSettings,
-				initialUrl = viewModel.qbitUrl,
-				initialUsername = viewModel.qbitUsername,
-				initialPassword = viewModel.qbitPassword,
-				initialTmdbKey = viewModel.tmdbApiKey,
-				onSave = { url, user, password, tmdbKey ->
-					viewModel.saveSettings(url, user, password, tmdbKey)
-					showSettings = false
-				},
-				onDismissRequest = { showSettings = false },
-			)
+				TorrentSettingsDialog(
+					visible = showSettings,
+					initialUrl = viewModel.qbitUrl,
+					initialUsername = viewModel.qbitUsername,
+					initialPassword = viewModel.qbitPassword,
+					initialTmdbKey = viewModel.tmdbApiKey,
+					onSave = { url, user, password, tmdbKey ->
+						viewModel.saveSettings(url, user, password, tmdbKey)
+						showSettings = false
+					},
+					onDismissRequest = { showSettings = false },
+				)
+			}
 		}
 	}
 

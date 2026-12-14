@@ -108,27 +108,29 @@ class TorrentMovieFragment : Fragment() {
 
 		// Base Text falls back to black without a style color; use the theme's text color on the dark background.
 		ProvideTextStyle(LocalTextStyle.current.copy(color = JellyfinTheme.colorScheme.onBackground)) {
-			when {
-				item != null -> TorrentItemDetails(
-					item = item,
-					downloads = downloads,
-					pendingDownloads = state.pendingDownloads,
-					searchingTorrents = state.searchingTorrents,
-					error = state.error,
-					onDownload = { torrent -> viewModel.download(item, torrent) },
-					onCancel = viewModel::cancelDownload,
-					libraryStatus = viewModel.libraryStatus(item, library),
-					directorCredits = state.directorCredits,
-					creditStatus = { credit -> library["${credit.info.mediaType}-${credit.info.id}"] },
-					onPerson = { navigationRepository.navigate(Destinations.torrentPerson(it.id)) },
-					onCredit = { navigationRepository.navigate(Destinations.torrentMovie(viewModel.openCredit(it.info))) },
-				)
+			TorrentSteadyScroll {
+				when {
+					item != null -> TorrentItemDetails(
+						item = item,
+						downloads = downloads,
+						pendingDownloads = state.pendingDownloads,
+						searchingTorrents = state.searchingTorrents,
+						error = state.error,
+						onDownload = { torrent -> viewModel.download(item, torrent) },
+						onCancel = viewModel::cancelDownload,
+						libraryStatus = viewModel.libraryStatus(item, library),
+						directorCredits = state.directorCredits,
+						creditStatus = { credit -> library["${credit.info.mediaType}-${credit.info.id}"] },
+						onPerson = { navigationRepository.navigate(Destinations.torrentPerson(it.id)) },
+						onCredit = { navigationRepository.navigate(Destinations.torrentMovie(viewModel.openCredit(it.info))) },
+					)
 
-				state.detailLoading -> TorrentMessage(stringResource(R.string.torrents_searching_versions), loading = true)
+					state.detailLoading -> TorrentMessage(stringResource(R.string.torrents_searching_versions), loading = true)
 
-				else -> TorrentMessage(
-					state.error?.let { stringResource(R.string.torrents_error, it) } ?: stringResource(R.string.torrents_not_found),
-				)
+					else -> TorrentMessage(
+						state.error?.let { stringResource(R.string.torrents_error, it) } ?: stringResource(R.string.torrents_not_found),
+					)
+				}
 			}
 		}
 	}

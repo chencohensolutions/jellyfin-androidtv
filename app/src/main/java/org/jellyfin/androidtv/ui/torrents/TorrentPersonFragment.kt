@@ -73,23 +73,25 @@ class TorrentPersonFragment : Fragment() {
 		LaunchedEffect(Unit) { backgroundService.clearBackgrounds() }
 
 		ProvideTextStyle(LocalTextStyle.current.copy(color = JellyfinTheme.colorScheme.onBackground)) {
-			when {
-				person != null -> PersonDetails(
-					person = person,
-					creditStatus = { credit -> library["${credit.info.mediaType}-${credit.info.id}"] },
-					creditDownload = { credit ->
-						downloads.firstOrNull {
-							it.tmdbId == credit.info.id && (it.type ?: TorrentMovieDto.TYPE_MOVIE) == credit.info.mediaType
-						}
-					},
-					onCredit = { credit -> navigationRepository.navigate(Destinations.torrentMovie(viewModel.openCredit(credit.info))) },
-				)
+			TorrentSteadyScroll {
+				when {
+					person != null -> PersonDetails(
+						person = person,
+						creditStatus = { credit -> library["${credit.info.mediaType}-${credit.info.id}"] },
+						creditDownload = { credit ->
+							downloads.firstOrNull {
+								it.tmdbId == credit.info.id && (it.type ?: TorrentMovieDto.TYPE_MOVIE) == credit.info.mediaType
+							}
+						},
+						onCredit = { credit -> navigationRepository.navigate(Destinations.torrentMovie(viewModel.openCredit(credit.info))) },
+					)
 
-				state.personLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-					CircularProgressIndicator()
+					state.personLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+						CircularProgressIndicator()
+					}
+
+					else -> TorrentMessage(stringResource(R.string.torrents_person_not_found))
 				}
-
-				else -> TorrentMessage(stringResource(R.string.torrents_person_not_found))
 			}
 		}
 	}
