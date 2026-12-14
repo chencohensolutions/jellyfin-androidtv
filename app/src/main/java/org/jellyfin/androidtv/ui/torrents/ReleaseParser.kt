@@ -70,7 +70,9 @@ object ReleaseParser {
 		val title = norm.substring(0, cut).trim(' ', '-', '(', '[', '{').replace(spaceRe, " ")
 
 		val resolution = resRe.find(norm)?.value?.lowercase(Locale.ROOT)?.let { if (it == "4k" || it == "uhd") "2160p" else it }
-		val source = srcRe.find(norm)?.value?.let(::normSource)
+		// "BluRay REMUX" is a Remux, so a Remux tag anywhere in the name wins over the first source tag.
+		val sources = srcRe.findAll(norm).map { normSource(it.value) }.toList()
+		val source = if ("Remux" in sources) "Remux" else sources.firstOrNull()
 		val codec = codecRe.find(norm)?.value?.let(::normCodec)
 		val hdr = listOfNotNull(
 			if (dvRe.containsMatchIn(norm)) "DV" else null,

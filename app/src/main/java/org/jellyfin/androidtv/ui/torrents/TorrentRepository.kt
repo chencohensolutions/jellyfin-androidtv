@@ -125,7 +125,11 @@ class TorrentRepository(
 				year = match?.year ?: first.parsed.year,
 				tmdb = match,
 				details = existing?.details,
-				torrents = list.sortedWith(compareBy<TorrentDto>({ it.episode.orEmpty() }).thenByDescending { it.seeds }),
+				torrents = list.sortedWith(
+					compareBy<TorrentDto> { it.episode.orEmpty() }
+						.thenByDescending { it.parsed.qualityScore }
+						.thenByDescending { it.seeds },
+				),
 				maxSeeds = list.maxOf { it.seeds },
 			)
 		}.sortedByDescending { it.maxSeeds }

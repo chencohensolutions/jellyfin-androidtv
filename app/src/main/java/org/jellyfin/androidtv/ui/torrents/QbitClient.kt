@@ -105,6 +105,9 @@ class QbitClient(
 			put("tags", tags.joinToString(","))
 			// Files go straight into the Jellyfin-named folder, without the torrent's own subfolder.
 			put("contentLayout", "NoSubfolder")
+			// Download straight into the Jellyfin folder, not qBittorrent's "incomplete" folder,
+			// so Jellyfin sees the movie (with progress) while it downloads.
+			put("useDownloadPath", "false")
 			if (sequential) put("sequentialDownload", "true")
 			if (firstLastPiecePrio) put("firstLastPiecePrio", "true")
 			if (!savePath.isNullOrBlank()) put("savepath", savePath)

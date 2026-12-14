@@ -105,13 +105,19 @@ fun TorrentMovieCard(
 				)
 			}
 
-			movie.bestResolution?.let { resolution ->
-				TorrentBadge(
-					text = resolution,
-					modifier = Modifier
-						.align(Alignment.TopEnd)
-						.padding(6.dp),
-				)
+			movie.bestQuality?.let { best ->
+				val badges = listOfNotNull(best.resolution, best.source, best.hdrLabel)
+				if (badges.isNotEmpty()) {
+					Column(
+						horizontalAlignment = Alignment.End,
+						verticalArrangement = Arrangement.spacedBy(4.dp),
+						modifier = Modifier
+							.align(Alignment.TopEnd)
+							.padding(6.dp),
+					) {
+						badges.forEach { TorrentBadge(text = it) }
+					}
+				}
 			}
 
 			download?.let { download ->

@@ -48,7 +48,51 @@ data class ParsedInfo(
 	val source: String? = null,
 	val codec: String? = null,
 	val hdr: String? = null,
-)
+) {
+	/** "DV HDR", "DV", "HDR" or null for SDR; the label shown on result cards. */
+	val hdrLabel: String?
+		get() {
+			val value = hdr?.uppercase() ?: return null
+			val dv = "DV" in value.split(' ')
+			val hdr10 = "HDR" in value
+			return when {
+				dv && hdr10 -> "DV HDR"
+				dv -> "DV"
+				hdr10 -> "HDR"
+				else -> null
+			}
+		}
+
+	/** Higher is better: resolution first, then HDR (DV+HDR best), then source (Remux > BluRay > WEB-DL > WEBRip > others). */
+	val qualityScore: Int
+		get() = resolutionRank * 100 + hdrRank * 10 + sourceRank
+
+	private val resolutionRank
+		get() = when (resolution) {
+			"2160p" -> 4
+			"1080p" -> 3
+			"720p" -> 2
+			"480p" -> 1
+			else -> 0
+		}
+
+	private val hdrRank
+		get() = when (hdrLabel) {
+			"DV HDR" -> 3
+			"DV", "HDR" -> 2
+			else -> 0
+		}
+
+	private val sourceRank
+		get() = when (source) {
+			"Remux" -> 5
+			"BluRay" -> 4
+			"WEB-DL" -> 3
+			"WEBRip" -> 2
+			null -> 0
+			else -> 1
+		}
+}
 
 /** One torrent found by a search. */
 data class TorrentDto(
@@ -113,9 +157,9 @@ data class TorrentMovieDto(
 	/** The download to show on the card: an active one first, else a completed one. */
 	val primaryDownload get() = downloadList.firstOrNull { it.isActive } ?: downloadList.firstOrNull()
 
-	/** The best resolution among this item's torrents, e.g. "2160p". */
-	val bestResolution: String?
-		get() = torrentList.mapNotNull { it.parsed.resolution }.maxByOrNull { it.removeSuffix("p").toIntOrNull() ?: 0 }
+	/** The best version among this item's torrents, by [ParsedInfo.qualityScore], then seeds. */
+	val bestQuality: ParsedInfo?
+		get() = torrentList.maxWithOrNull(compareBy<TorrentDto> { it.parsed.qualityScore }.thenBy { it.seeds })?.parsed
 
 	fun downloadFor(torrentId: String) = downloadList.firstOrNull { it.torrentId == torrentId }
 
