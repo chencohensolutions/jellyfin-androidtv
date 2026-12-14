@@ -93,6 +93,7 @@ class TorrentMovieFragment : Fragment() {
 					item = item,
 					downloads = downloads,
 					pendingDownloads = state.pendingDownloads,
+					searchingTorrents = state.searchingTorrents,
 					error = state.error,
 					onDownload = { torrent -> viewModel.download(item, torrent) },
 					onCancel = viewModel::cancelDownload,
@@ -127,6 +128,7 @@ private fun TorrentItemDetails(
 	item: TorrentMovieDto,
 	downloads: List<DownloadDto>,
 	pendingDownloads: Set<String>,
+	searchingTorrents: Boolean,
 	error: String?,
 	onDownload: (TorrentDto) -> Unit,
 	onCancel: (DownloadDto) -> Unit,
@@ -229,6 +231,18 @@ private fun TorrentItemDetails(
 				item(key = "torrents-title") {
 					Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
 						Text(stringResource(R.string.torrents_versions, torrents.size, item.torrentList.size), fontSize = 18.sp)
+						when {
+							searchingTorrents -> Row(
+								horizontalArrangement = Arrangement.spacedBy(10.dp),
+								verticalAlignment = Alignment.CenterVertically,
+							) {
+								CircularProgressIndicator(modifier = Modifier.size(18.dp))
+								Text(stringResource(R.string.torrents_searching_versions), fontSize = 14.sp)
+							}
+
+							item.torrents != null && item.torrentList.isEmpty() ->
+								Text(stringResource(R.string.torrents_no_versions), fontSize = 14.sp, color = JellyfinTheme.colorScheme.listCaption)
+						}
 						tagOptions.forEach { (group, values) ->
 							FlowRow(
 								horizontalArrangement = Arrangement.spacedBy(8.dp),

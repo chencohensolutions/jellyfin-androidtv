@@ -27,6 +27,7 @@ import org.jellyfin.sdk.api.client.extensions.libraryStructureApi
 import timber.log.Timber
 import java.security.MessageDigest
 import java.util.Locale
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -61,6 +62,7 @@ class TorrentRepository(
 	suspend fun search(
 		query: String,
 		quality: TorrentQuality,
+		remember: Boolean = true,
 		onUpdate: (List<TorrentMovieDto>) -> Unit,
 	): List<TorrentMovieDto> = coroutineScope {
 		val torrents = linkedMapOf<String, TorrentDto>()
@@ -72,7 +74,7 @@ class TorrentRepository(
 					lock.withLock {
 						addResults(batch.filter { quality.accepts(ReleaseParser.parse(it.fileName)) }, torrents)
 						val items = groupAndStore(torrents.values.toList())
-						_lastSearch.value = query to items.map { it.key }
+						if (remember) _lastSearch.value = query to items.map { it.key }
 						onUpdate(items)
 					}
 				}
@@ -80,9 +82,51 @@ class TorrentRepository(
 		}.awaitAll()
 		lock.withLock {
 			val items = groupAndStore(torrents.values.toList())
-			_lastSearch.value = query to items.map { it.key }
+			if (remember) _lastSearch.value = query to items.map { it.key }
 			items
 		}
+	}
+
+	// Home screen rows (TMDB trending lists)
+
+	private var discoverCache: Pair<Long, List<DiscoverRow>>? = null
+
+	/** Trending and newly released titles from TMDB, without torrents yet. Cached for a few hours. */
+	suspend fun discoverRows(): List<DiscoverRow> = coroutineScope {
+		discoverCache?.takeIf { System.currentTimeMillis() - it.first < DISCOVER_CACHE.inWholeMilliseconds }?.let { return@coroutineScope it.second }
+		val lists = listOf(
+			DiscoverRowType.NEW_DIGITAL to async { runCatching { tmdb.newDigitalMovies() } },
+			DiscoverRowType.TRENDING_MOVIES to async { runCatching { tmdb.trending(TorrentMovieDto.TYPE_MOVIE) } },
+			DiscoverRowType.TRENDING_SHOWS to async { runCatching { tmdb.trending(TorrentMovieDto.TYPE_TV) } },
+		).map { (type, job) -> type to job.await() }
+		lists.firstNotNullOfOrNull { it.second.exceptionOrNull() }?.let { Timber.w(it, "TMDB discover list failed") }
+
+		val rows = lists.map { (type, result) ->
+			val items = result.getOrDefault(emptyList()).map { info ->
+				val mediaType = info.mediaType ?: TorrentMovieDto.TYPE_MOVIE
+				val key = "tmdb-$mediaType-${info.id}"
+				matchesByKey[key] = info
+				_items.value[key] ?: TorrentMovieDto(key = key, type = mediaType, title = info.title, year = info.year, tmdb = info)
+			}
+			DiscoverRow(type, items)
+		}.filter { it.items.isNotEmpty() }
+		_items.update { current -> current + rows.flatMap { it.items }.filter { it.key !in current }.associateBy { it.key } }
+		if (rows.size == lists.size) discoverCache = System.currentTimeMillis() to rows
+		rows
+	}
+
+	/** Searches torrents for one known title (e.g. from a trending row) and returns it with its torrents. */
+	suspend fun searchForItem(key: String, quality: TorrentQuality, onUpdate: (TorrentMovieDto) -> Unit): TorrentMovieDto? {
+		val item = _items.value[key] ?: return null
+		val title = item.displayTitle.replace(SEARCH_UNSAFE, " ").trim()
+		val query = if (!item.isTv && item.year > 0) "$title ${item.year}" else title
+		search(query, quality, remember = false) { _items.value[key]?.let(onUpdate) }
+		// Mark as searched, so the page shows "nothing found" instead of searching forever.
+		_items.update { current ->
+			val found = current[key] ?: return@update current
+			if (found.torrents == null) current + (key to found.copy(torrents = emptyList())) else current
+		}
+		return _items.value[key]
 	}
 
 	/** Runs one qBittorrent search job and hands each new batch of results to [onBatch]. */
@@ -301,6 +345,8 @@ class TorrentRepository(
 		private const val STOP_TIMEOUT_MS = 10_000L
 		private val SEARCH_POLL = 1.5.seconds
 		private val SEARCH_TIMEOUT = 60.seconds
+		private val DISCOVER_CACHE = 6.hours
+		private val SEARCH_UNSAFE = Regex("[^\\p{L}\\p{N}']+")
 		private val ACTIVE_POLL = 3.seconds
 		private val IDLE_POLL = 30.seconds
 		private val BTIH_REGEX = Regex("(?i)xt=urn:btih:([a-z0-9]+)")

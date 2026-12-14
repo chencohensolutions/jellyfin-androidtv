@@ -186,3 +186,8 @@ enum class TorrentQuality(private val suffixes: List<String>, private val resolu
 
 	fun accepts(info: ParsedInfo) = resolutions == null || info.resolution in resolutions
 }
+
+/** A row on the Torrents home screen. */
+enum class DiscoverRowType { NEW_DIGITAL, TRENDING_MOVIES, TRENDING_SHOWS }
+
+data class DiscoverRow(val type: DiscoverRowType, val items: List<TorrentMovieDto>)

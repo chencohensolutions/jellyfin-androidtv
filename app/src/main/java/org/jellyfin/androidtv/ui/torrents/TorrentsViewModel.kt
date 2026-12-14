@@ -22,6 +22,10 @@ data class TorrentsUiState(
 	val searching: Boolean = false,
 	val typeFilter: TorrentTypeFilter = TorrentTypeFilter.ALL,
 	val quality: TorrentQuality = TorrentQuality.HD,
+	/** Trending rows shown when there is no search. */
+	val rows: List<DiscoverRow> = emptyList(),
+	/** True while torrents are searched for the item on the details screen. */
+	val searchingTorrents: Boolean = false,
 	/** The item shown on the details screen. */
 	val detail: TorrentMovieDto? = null,
 	val detailLoading: Boolean = false,
@@ -103,11 +107,38 @@ class TorrentsViewModel(
 		_state.update { it.copy(searchQuery = "", searching = false, results = emptyList()) }
 	}
 
+	/** Loads the trending rows for the home screen (cached by the repository). */
+	fun loadRows() {
+		if (!repository.isConfigured) return
+		viewModelScope.launch {
+			val rows = repository.discoverRows()
+			_state.update { it.copy(rows = rows) }
+		}
+	}
+
 	fun showDetail(key: String) {
 		_state.update { it.copy(detail = repository.items.value[key], detailLoading = true) }
 		viewModelScope.launch {
 			val item = repository.itemWithDetails(key)
 			_state.update { it.copy(detail = item ?: it.detail, detailLoading = false) }
+			// Titles opened from a trending row have no torrents yet: search for them now.
+			if (item != null && item.torrents == null) searchTorrentsFor(key)
+		}
+	}
+
+	private suspend fun searchTorrentsFor(key: String) {
+		_state.update { it.copy(searchingTorrents = true, error = null) }
+		try {
+			val item = repository.searchForItem(key, _state.value.quality) { updated ->
+				_state.update { it.copy(detail = updated.copy(details = updated.details ?: it.detail?.details)) }
+			}
+			if (item != null) _state.update { it.copy(detail = item.copy(details = item.details ?: it.detail?.details)) }
+		} catch (err: CancellationException) {
+			throw err
+		} catch (err: IOException) {
+			_state.update { it.copy(error = err.message ?: err.toString()) }
+		} finally {
+			_state.update { it.copy(searchingTorrents = false) }
 		}
 	}
 
@@ -117,6 +148,7 @@ class TorrentsViewModel(
 		userPreferences[UserPreferences.qbittorrentPassword] = password
 		userPreferences[UserPreferences.tmdbApiKey] = tmdbKey.trim()
 		_state.update { it.copy(configured = repository.isConfigured, error = null) }
+		loadRows()
 	}
 
 	fun download(item: TorrentMovieDto, torrent: TorrentDto) {

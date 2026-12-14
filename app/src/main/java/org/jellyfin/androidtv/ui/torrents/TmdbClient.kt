@@ -9,6 +9,7 @@ import org.jellyfin.androidtv.preference.UserPreferences
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.time.LocalDate
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -81,17 +82,47 @@ class TmdbClient(
 			if (year != 0) put(if (isTv) "first_air_date_year" else "year", year.toString())
 		}
 		val response = json.decodeFromString<SearchResponse>(get(if (isTv) "/search/tv" else "/search/movie", params))
-		val r = response.results.firstOrNull() ?: return null
-		val date = if (isTv) r.firstAirDate else r.releaseDate
+		return response.results.firstOrNull()?.toInfo(type)
+	}
+
+	/** This week's trending movies or TV shows. English titles, since torrents are named in English. */
+	suspend fun trending(type: String): List<TmdbInfo> {
+		if (!isConfigured) return emptyList()
+		val path = if (type == TorrentMovieDto.TYPE_TV) "/trending/tv/week" else "/trending/movie/week"
+		return list(path, mapOf("language" to LIST_LANGUAGE), type)
+	}
+
+	/** Popular movies released digitally (streaming or purchase) in the last few weeks. */
+	suspend fun newDigitalMovies(): List<TmdbInfo> {
+		if (!isConfigured) return emptyList()
+		val today = LocalDate.now()
+		val params = mapOf(
+			"language" to LIST_LANGUAGE,
+			"with_release_type" to "4|5",
+			"release_date.gte" to today.minusDays(NEW_DIGITAL_DAYS).toString(),
+			"release_date.lte" to today.toString(),
+			"sort_by" to "popularity.desc",
+			"vote_count.gte" to "10",
+			"include_adult" to "false",
+		)
+		return list("/discover/movie", params, TorrentMovieDto.TYPE_MOVIE)
+	}
+
+	private suspend fun list(path: String, params: Map<String, String>, type: String): List<TmdbInfo> =
+		json.decodeFromString<SearchResponse>(get(path, params)).results.map { it.toInfo(type) }
+
+	private fun SearchItem.toInfo(type: String): TmdbInfo {
+		val isTv = type == TorrentMovieDto.TYPE_TV
+		val date = if (isTv) firstAirDate else releaseDate
 		return TmdbInfo(
-			id = r.id,
+			id = id,
 			mediaType = type,
-			title = (if (isTv) r.name else r.title).orEmpty(),
+			title = (if (isTv) name else title).orEmpty(),
 			year = date?.take(4)?.toIntOrNull() ?: 0,
-			overview = r.overview,
-			posterUrl = r.posterPath?.let { IMAGE_BASE + "w500" + it },
-			backdropUrl = r.backdropPath?.let { IMAGE_BASE + "w1280" + it },
-			rating = r.voteAverage,
+			overview = overview,
+			posterUrl = posterPath?.let { IMAGE_BASE + "w500" + it },
+			backdropUrl = backdropPath?.let { IMAGE_BASE + "w1280" + it },
+			rating = voteAverage,
 		)
 	}
 
@@ -99,7 +130,8 @@ class TmdbClient(
 		val key = apiKey
 		// v4 read access tokens are long JWTs sent as a bearer token; v3 keys go in the query.
 		val bearer = key.length > V3_KEY_MAX_LENGTH
-		val all = params + ("language" to Locale.getDefault().toLanguageTag()) + (if (bearer) emptyMap() else mapOf("api_key" to key))
+		// A "language" in params overrides the device language.
+		val all = mapOf("language" to Locale.getDefault().toLanguageTag()) + params + (if (bearer) emptyMap() else mapOf("api_key" to key))
 		val query = all.entries.joinToString("&") { (k, v) -> "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}" }
 		val connection = URL("$API_BASE$path?$query").openConnection() as HttpURLConnection
 		try {
@@ -178,6 +210,8 @@ class TmdbClient(
 		const val TIMEOUT_MS = 15_000
 		const val MAX_CAST = 12
 		const val V3_KEY_MAX_LENGTH = 40
+		const val LIST_LANGUAGE = "en-US"
+		const val NEW_DIGITAL_DAYS = 42L
 
 		// Same key as Jellyfin server's TmdbUtils.ApiKey (MediaBrowser.Providers/Plugins/Tmdb).
 		const val JELLYFIN_TMDB_API_KEY = "4219e299c89411838049ab0dab19ebd5"

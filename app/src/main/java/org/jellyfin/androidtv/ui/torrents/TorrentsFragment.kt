@@ -18,6 +18,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -65,6 +68,7 @@ class TorrentsFragment : Fragment() {
 		var showSettings by rememberSaveable { mutableStateOf(false) }
 		var query by rememberSaveable { mutableStateOf(state.searchQuery) }
 		val gridFocusRequester = remember { FocusRequester() }
+		LaunchedEffect(state.configured) { viewModel.loadRows() }
 
 		Column(modifier = Modifier.fillMaxSize()) {
 			MainToolbar(MainToolbarActiveButton.Torrents)
@@ -115,6 +119,12 @@ class TorrentsFragment : Fragment() {
 					state.visibleItems.isEmpty() && state.searching -> TorrentMessage(stringResource(R.string.torrents_searching))
 
 					state.visibleItems.isEmpty() && state.searchQuery.isNotEmpty() -> TorrentMessage(stringResource(R.string.torrents_no_results))
+
+					state.visibleItems.isEmpty() && state.rows.isNotEmpty() -> DiscoverRows(
+						rows = state.rows,
+						downloads = downloads,
+						onOpen = { navigationRepository.navigate(Destinations.torrentMovie(it.key)) },
+					)
 
 					state.visibleItems.isEmpty() -> TorrentMessage(stringResource(R.string.torrents_empty))
 
@@ -265,6 +275,51 @@ private fun ResultsGrid(
 					download = itemDownloads.firstOrNull { it.isActive } ?: itemDownloads.firstOrNull(),
 					onClick = { onOpen(movie) },
 				)
+			}
+		}
+	}
+}
+
+/** Trending rows from TMDB, shown when there is no search. Opening a title searches its torrents. */
+@Composable
+private fun DiscoverRows(
+	rows: List<DiscoverRow>,
+	downloads: List<DownloadDto>,
+	onOpen: (TorrentMovieDto) -> Unit,
+) {
+	LazyColumn(
+		verticalArrangement = Arrangement.spacedBy(20.dp),
+		contentPadding = PaddingValues(vertical = 12.dp),
+		modifier = Modifier
+			.fillMaxSize()
+			.focusRestorer()
+			.focusGroup(),
+	) {
+		items(rows, key = { it.type.name }) { row ->
+			Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+				val title = when (row.type) {
+					DiscoverRowType.NEW_DIGITAL -> R.string.torrents_row_new_digital
+					DiscoverRowType.TRENDING_MOVIES -> R.string.torrents_row_trending_movies
+					DiscoverRowType.TRENDING_SHOWS -> R.string.torrents_row_trending_shows
+				}
+				Text(stringResource(title), fontSize = 18.sp, modifier = Modifier.padding(horizontal = 48.dp))
+				LazyRow(
+					horizontalArrangement = Arrangement.spacedBy(20.dp),
+					contentPadding = PaddingValues(horizontal = 48.dp, vertical = 8.dp),
+					modifier = Modifier
+						.focusRestorer()
+						.focusGroup(),
+				) {
+					items(row.items, key = { it.key }) { movie ->
+						val tmdbId = movie.tmdb?.id
+						TorrentMovieCard(
+							movie = movie,
+							download = downloads.firstOrNull { tmdbId != null && it.tmdbId == tmdbId && it.type == movie.type },
+							onClick = { onOpen(movie) },
+							modifier = Modifier.width(150.dp),
+						)
+					}
+				}
 			}
 		}
 	}
