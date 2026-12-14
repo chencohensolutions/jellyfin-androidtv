@@ -65,6 +65,7 @@ import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import org.koin.compose.koinInject
 import kotlin.time.Duration.Companion.milliseconds
+import java.util.Calendar
 
 /** Search torrents through qBittorrent and browse the results, one card per movie or TV show. */
 class TorrentsFragment : Fragment() {
@@ -85,7 +86,7 @@ class TorrentsFragment : Fragment() {
 		LaunchedEffect(homeDownloads) { viewModel.loadDownloadTitles(homeDownloads) }
 		// Opens by itself the first time, when there is no qBittorrent address yet.
 		var showSettings by rememberSaveable { mutableStateOf(!state.configured) }
-		var query by rememberSaveable { mutableStateOf(state.searchQuery) }
+		var query by rememberSaveable { mutableStateOf(state.searchText) }
 		val contentFocusRequester = remember { FocusRequester() }
 		var focusedItem by remember { mutableStateOf<TorrentMovieDto?>(null) }
 		val backgroundService = koinInject<BackgroundService>()
@@ -118,6 +119,16 @@ class TorrentsFragment : Fragment() {
 							onSubmit = {
 								viewModel.search(query)
 								// Move focus off the text field so TV keyboards close.
+								runCatching { contentFocusRequester.requestFocus() }
+							},
+							year = state.year,
+							onYear = { year ->
+								viewModel.toggleYear(year, query)
+								runCatching { contentFocusRequester.requestFocus() }
+							},
+							firstSeason = state.firstSeason,
+							onFirstSeason = {
+								viewModel.toggleFirstSeason(query)
 								runCatching { contentFocusRequester.requestFocus() }
 							},
 							quality = state.quality,
@@ -216,6 +227,10 @@ private fun SearchRow(
 	query: String,
 	onQueryChange: (String) -> Unit,
 	onSubmit: () -> Unit,
+	year: Int?,
+	onYear: (Int) -> Unit,
+	firstSeason: Boolean,
+	onFirstSeason: () -> Unit,
 	quality: TorrentQuality,
 	onQuality: (TorrentQuality) -> Unit,
 	onSettings: () -> Unit,
@@ -235,6 +250,12 @@ private fun SearchRow(
 			onQuerySubmit = onSubmit,
 			modifier = Modifier.weight(1f),
 		)
+		// One press searches this year's or last year's releases, or first seasons, with or without a title typed.
+		val thisYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
+		for (option in thisYear downTo thisYear - RECENT_YEARS + 1) {
+			TorrentToggleButton(text = option.toString(), selected = option == year, onClick = { onYear(option) })
+		}
+		TorrentToggleButton(text = TorrentsViewModel.FIRST_SEASON, selected = firstSeason, onClick = onFirstSeason)
 		QualityButton(quality = quality, onQuality = onQuality)
 		IconButton(onClick = onSettings) {
 			Icon(
@@ -425,11 +446,14 @@ private fun DiscoverRows(
 
 		items(rows, key = { it.type.name }) { row ->
 			val title = when (row.type) {
-				DiscoverRowType.NEW_DIGITAL -> R.string.torrents_row_new_digital
-				DiscoverRowType.TRENDING_MOVIES -> R.string.torrents_row_trending_movies
-				DiscoverRowType.TRENDING_SHOWS -> R.string.torrents_row_trending_shows
+				DiscoverRowType.NEW_DIGITAL -> stringResource(R.string.torrents_row_new_digital)
+				DiscoverRowType.POPULAR_THIS_YEAR,
+				DiscoverRowType.POPULAR_LAST_YEAR -> stringResource(R.string.torrents_row_popular_year, row.year)
+				DiscoverRowType.NEW_SHOWS -> stringResource(R.string.torrents_row_new_shows)
+				DiscoverRowType.TRENDING_MOVIES -> stringResource(R.string.torrents_row_trending_movies)
+				DiscoverRowType.TRENDING_SHOWS -> stringResource(R.string.torrents_row_trending_shows)
 			}
-			TorrentCardRow(title = stringResource(title)) {
+			TorrentCardRow(title = title) {
 				items(row.items, key = { it.key }) { movie ->
 					val itemDownloads = downloadsFor(movie, downloads)
 					TorrentMovieCard(
@@ -445,6 +469,7 @@ private fun DiscoverRows(
 	}
 }
 
+private const val RECENT_YEARS = 2
 private const val RECENT_DOWNLOAD_SECONDS = 7 * 24 * 60 * 60L
 private const val MILLIS_PER_SECOND = 1000L
 

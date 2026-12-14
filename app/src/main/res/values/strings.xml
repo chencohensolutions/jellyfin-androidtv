@@ -85,6 +85,8 @@
     <string name="torrents_paused">Paused</string>
     <string name="torrents_delete_keep_files">Delete, keep files</string>
     <string name="torrents_delete_with_files">Delete with files</string>
+    <string name="torrents_row_popular_year">Popular in %1$d</string>
+    <string name="torrents_row_new_shows">New TV shows</string>
     <string name="torrents_row_downloads">Downloads</string>
     <string name="torrents_incomplete_folder">Folder for unfinished downloads (on the qBittorrent computer)</string>
     <string name="torrents_find_versions">Torrents</string>

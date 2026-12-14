@@ -246,9 +246,10 @@ enum class TorrentQuality(private val suffixes: List<String>, private val resolu
 }
 
 /** A row on the Torrents home screen. */
-enum class DiscoverRowType { NEW_DIGITAL, TRENDING_MOVIES, TRENDING_SHOWS }
+enum class DiscoverRowType { NEW_DIGITAL, POPULAR_THIS_YEAR, POPULAR_LAST_YEAR, NEW_SHOWS, TRENDING_MOVIES, TRENDING_SHOWS }
 
-data class DiscoverRow(val type: DiscoverRowType, val items: List<TorrentMovieDto>)
+/** [year] is set for the rows about one year. */
+data class DiscoverRow(val type: DiscoverRowType, val items: List<TorrentMovieDto>, val year: Int = 0)
 
 /** Downloads of this item: by torrent, or by TMDB id (e.g. started from another search or screen). */
 fun downloadsFor(item: TorrentMovieDto, downloads: List<DownloadDto>): List<DownloadDto> {

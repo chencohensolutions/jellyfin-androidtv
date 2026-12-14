@@ -123,6 +123,36 @@ class TmdbClient(
 		return list("/discover/movie", params, TorrentMovieDto.TYPE_MOVIE).onlyDigital()
 	}
 
+	/** The most popular movies of [year] that are already out on digital. */
+	suspend fun popularMovies(year: Int): List<TmdbInfo> {
+		if (!isConfigured) return emptyList()
+		val params = mapOf(
+			"language" to LIST_LANGUAGE,
+			"primary_release_year" to year.toString(),
+			"with_release_type" to "4|5",
+			"release_date.lte" to LocalDate.now().toString(),
+			"sort_by" to "popularity.desc",
+			"vote_count.gte" to "10",
+			"include_adult" to "false",
+		)
+		return list("/discover/movie", params, TorrentMovieDto.TYPE_MOVIE).onlyDigital()
+	}
+
+	/** Popular shows whose first season started within the last year. */
+	suspend fun newShows(): List<TmdbInfo> {
+		if (!isConfigured) return emptyList()
+		val today = LocalDate.now()
+		val params = mapOf(
+			"language" to LIST_LANGUAGE,
+			"first_air_date.gte" to today.minusDays(NEW_SHOW_DAYS).toString(),
+			"first_air_date.lte" to today.toString(),
+			"sort_by" to "popularity.desc",
+			"vote_count.gte" to "10",
+			"include_adult" to "false",
+		)
+		return list("/discover/tv", params, TorrentMovieDto.TYPE_TV)
+	}
+
 	private val digitalCache = ConcurrentHashMap<Int, Boolean>()
 
 	/** Keeps the movies that already have a digital or physical release (TMDB release types 4 and 5) in any country. */
@@ -386,6 +416,7 @@ class TmdbClient(
 		const val V3_KEY_MAX_LENGTH = 40
 		const val LIST_LANGUAGE = "en-US"
 		const val NEW_DIGITAL_DAYS = 42L
+		const val NEW_SHOW_DAYS = 365L
 		const val RELEASE_CHECK_PARALLELISM = 6
 		const val MAX_WRITERS = 6
 		const val MAX_PRODUCERS = 5

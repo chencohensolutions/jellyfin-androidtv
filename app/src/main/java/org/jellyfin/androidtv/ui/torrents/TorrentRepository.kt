@@ -98,8 +98,13 @@ class TorrentRepository(
 	/** Trending and newly released titles from TMDB, without torrents yet. Cached for a few hours. */
 	suspend fun discoverRows(): List<DiscoverRow> = coroutineScope {
 		discoverCache?.takeIf { System.currentTimeMillis() - it.first < DISCOVER_CACHE.inWholeMilliseconds }?.let { return@coroutineScope it.second }
+		val thisYear = java.time.LocalDate.now().year
+		val rowYears = mapOf(DiscoverRowType.POPULAR_THIS_YEAR to thisYear, DiscoverRowType.POPULAR_LAST_YEAR to thisYear - 1)
 		val lists = listOf(
 			DiscoverRowType.NEW_DIGITAL to async { runCatching { tmdb.newDigitalMovies() } },
+			DiscoverRowType.POPULAR_THIS_YEAR to async { runCatching { tmdb.popularMovies(thisYear) } },
+			DiscoverRowType.POPULAR_LAST_YEAR to async { runCatching { tmdb.popularMovies(thisYear - 1) } },
+			DiscoverRowType.NEW_SHOWS to async { runCatching { tmdb.newShows() } },
 			DiscoverRowType.TRENDING_MOVIES to async { runCatching { tmdb.trending(TorrentMovieDto.TYPE_MOVIE) } },
 			DiscoverRowType.TRENDING_SHOWS to async { runCatching { tmdb.trending(TorrentMovieDto.TYPE_TV) } },
 		).map { (type, job) -> type to job.await() }
@@ -112,7 +117,7 @@ class TorrentRepository(
 				matchesByKey[key] = info
 				_items.value[key] ?: TorrentMovieDto(key = key, type = mediaType, title = info.title, year = info.year, tmdb = info)
 			}
-			DiscoverRow(type, items)
+			DiscoverRow(type, items, rowYears[type] ?: 0)
 		}.filter { it.items.isNotEmpty() }
 		_items.update { current -> current + rows.flatMap { it.items }.filter { it.key !in current }.associateBy { it.key } }
 		if (rows.size == lists.size) discoverCache = System.currentTimeMillis() to rows

@@ -19,6 +19,12 @@ data class TorrentsUiState(
 	/** Results of the current or last search. */
 	val results: List<TorrentMovieDto> = emptyList(),
 	val searchQuery: String = "",
+	/** What was typed, without the year of [year] or the season of [firstSeason]. */
+	val searchText: String = "",
+	/** Release year the search is narrowed to. */
+	val year: Int? = null,
+	/** Search for first seasons ("S01"), which lists shows that just started. */
+	val firstSeason: Boolean = false,
 	val searching: Boolean = false,
 	val typeFilter: TorrentTypeFilter = TorrentTypeFilter.ALL,
 	val quality: TorrentQuality = TorrentQuality.HD,
@@ -121,18 +127,44 @@ class TorrentsViewModel(
 		if (quality == _state.value.quality) return
 		userPreferences[UserPreferences.torrentQuality] = quality
 		_state.update { it.copy(quality = quality) }
-		_state.value.searchQuery.takeIf { it.isNotEmpty() }?.let(::search)
+		if (_state.value.searchQuery.isNotEmpty()) search(_state.value.searchText)
 	}
 
+	/**
+	 * Narrows searches to one release year, or back to every year when [year] is already chosen, and searches
+	 * right away: [typed] with the year, or the year alone, which lists that year's releases.
+	 */
+	fun toggleYear(year: Int, typed: String) {
+		_state.update { it.copy(year = year.takeIf { chosen -> chosen != it.year }) }
+		searchOrClear(typed)
+	}
+
+	/** Turns the "S01" search on or off and searches right away; alone it lists shows that just started. */
+	fun toggleFirstSeason(typed: String) {
+		_state.update { it.copy(firstSeason = !it.firstSeason) }
+		searchOrClear(typed)
+	}
+
+	private fun searchOrClear(typed: String) {
+		val state = _state.value
+		if (typed.isBlank() && state.year == null && !state.firstSeason) clearSearch() else search(typed)
+	}
+
+	/** Searches for [query] with "S01" and the year added when chosen; those alone when nothing is typed. */
 	fun search(query: String) {
-		val text = query.trim()
+		val typed = query.trim()
+		val year = _state.value.year
+		val firstSeason = _state.value.firstSeason
+		val text = listOfNotNull(typed.takeIf { it.isNotEmpty() }, FIRST_SEASON.takeIf { firstSeason }, year?.toString()).joinToString(" ")
 		if (text.isEmpty()) return
 		searchJob?.cancel()
-		_state.update { it.copy(searchQuery = text, searching = true, results = emptyList(), error = null) }
+		_state.update { it.copy(searchQuery = text, searchText = typed, searching = true, results = emptyList(), error = null) }
+		// A show's year is when it started, so only movies are held to the chosen year.
+		fun List<TorrentMovieDto>.narrowed() = filter { if (firstSeason) it.isTv else year == null || it.isTv || it.year == year }
 		searchJob = viewModelScope.launch {
 			try {
-				val results = repository.search(text, _state.value.quality) { partial -> _state.update { it.copy(results = partial) } }
-				_state.update { it.copy(searching = false, results = results) }
+				val results = repository.search(text, _state.value.quality) { partial -> _state.update { it.copy(results = partial.narrowed()) } }
+				_state.update { it.copy(searching = false, results = results.narrowed()) }
 			} catch (err: CancellationException) {
 				throw err
 			} catch (err: IOException) {
@@ -143,7 +175,7 @@ class TorrentsViewModel(
 
 	fun clearSearch() {
 		searchJob?.cancel()
-		_state.update { it.copy(searchQuery = "", searching = false, results = emptyList()) }
+		_state.update { it.copy(searchQuery = "", searchText = "", year = null, firstSeason = false, searching = false, results = emptyList()) }
 	}
 
 	/** Loads the trending rows for the home screen (cached by the repository). */
@@ -253,5 +285,10 @@ class TorrentsViewModel(
 
 	override fun onCleared() {
 		searchJob?.cancel()
+	}
+
+	companion object {
+		/** Search term for first seasons. */
+		const val FIRST_SEASON = "S01"
 	}
 }
