@@ -24,7 +24,8 @@ class TmdbClient(
 	private val searchCache = ConcurrentHashMap<String, Result<TmdbInfo?>>()
 	private val detailsCache = ConcurrentHashMap<String, DetailsDto>()
 
-	private val apiKey get() = userPreferences[UserPreferences.tmdbApiKey].trim()
+	/** The user's own key, else the public key Jellyfin server's built-in TMDB plugin ships with. */
+	private val apiKey get() = userPreferences[UserPreferences.tmdbApiKey].trim().ifEmpty { JELLYFIN_TMDB_API_KEY }
 	val isConfigured get() = apiKey.isNotEmpty()
 
 	/** Best match for a parsed title, or null. Results (including misses) are cached. */
@@ -177,5 +178,8 @@ class TmdbClient(
 		const val TIMEOUT_MS = 15_000
 		const val MAX_CAST = 12
 		const val V3_KEY_MAX_LENGTH = 40
+
+		// Same key as Jellyfin server's TmdbUtils.ApiKey (MediaBrowser.Providers/Plugins/Tmdb).
+		const val JELLYFIN_TMDB_API_KEY = "4219e299c89411838049ab0dab19ebd5"
 	}
 }

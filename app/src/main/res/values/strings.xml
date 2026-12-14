@@ -43,11 +43,11 @@
     </plurals>
     <string name="torrents_server_button">Settings</string>
     <string name="torrents_server_title">qBittorrent</string>
-    <string name="torrents_server_description">qBittorrent Web UI address and login, e.g. http://192.168.1.10:9092. A free TMDB API key adds posters and full details.</string>
+    <string name="torrents_server_description">qBittorrent Web UI address and login, e.g. http://192.168.1.10:9092. Posters and details come from TMDB using Jellyfin\'s key.</string>
     <string name="torrents_server_url">Web UI address</string>
     <string name="torrents_qbit_username">Username</string>
     <string name="torrents_qbit_password">Password</string>
-    <string name="torrents_tmdb_key">TMDB API key (optional)</string>
+    <string name="torrents_tmdb_key">Own TMDB API key (optional, Jellyfin\'s is used by default)</string>
     <string name="torrents_empty">Search for a movie or TV show to see torrents from your qBittorrent search plugins.</string>
     <string name="torrents_error">Error: %1$s</string>
     <string name="torrents_not_found">This title is no longer in the search results. Search again.</string>
