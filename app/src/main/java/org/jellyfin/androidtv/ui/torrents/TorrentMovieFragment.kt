@@ -51,6 +51,8 @@ import androidx.fragment.compose.content
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.ui.base.CircularProgressIndicator
 import org.jellyfin.androidtv.ui.base.JellyfinTheme
+import org.jellyfin.androidtv.ui.base.LocalTextStyle
+import org.jellyfin.androidtv.ui.base.ProvideTextStyle
 import org.jellyfin.androidtv.ui.base.Text
 import org.jellyfin.androidtv.ui.base.button.Button
 import org.jellyfin.androidtv.ui.base.button.ButtonDefaults
@@ -85,27 +87,30 @@ class TorrentMovieFragment : Fragment() {
 		val downloads by viewModel.downloads.collectAsState()
 		val item = state.detail
 
-		Column(modifier = Modifier.fillMaxSize()) {
-			MainToolbar(MainToolbarActiveButton.Torrents)
+		// Base Text falls back to black without a style color; use the theme's text color on the dark background.
+		ProvideTextStyle(LocalTextStyle.current.copy(color = JellyfinTheme.colorScheme.onBackground)) {
+			Column(modifier = Modifier.fillMaxSize()) {
+				MainToolbar(MainToolbarActiveButton.Torrents)
 
-			when {
-				item != null -> TorrentItemDetails(
-					item = item,
-					downloads = downloads,
-					pendingDownloads = state.pendingDownloads,
-					searchingTorrents = state.searchingTorrents,
-					error = state.error,
-					onDownload = { torrent -> viewModel.download(item, torrent) },
-					onCancel = viewModel::cancelDownload,
-				)
+				when {
+					item != null -> TorrentItemDetails(
+						item = item,
+						downloads = downloads,
+						pendingDownloads = state.pendingDownloads,
+						searchingTorrents = state.searchingTorrents,
+						error = state.error,
+						onDownload = { torrent -> viewModel.download(item, torrent) },
+						onCancel = viewModel::cancelDownload,
+					)
 
-				state.detailLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-					CircularProgressIndicator()
+					state.detailLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+						CircularProgressIndicator()
+					}
+
+					else -> TorrentMessage(
+						state.error?.let { stringResource(R.string.torrents_error, it) } ?: stringResource(R.string.torrents_not_found),
+					)
 				}
-
-				else -> TorrentMessage(
-					state.error?.let { stringResource(R.string.torrents_error, it) } ?: stringResource(R.string.torrents_not_found),
-				)
 			}
 		}
 	}

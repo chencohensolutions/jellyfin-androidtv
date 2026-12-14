@@ -42,6 +42,8 @@ import androidx.fragment.compose.content
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.ui.base.CircularProgressIndicator
 import org.jellyfin.androidtv.ui.base.JellyfinTheme
+import org.jellyfin.androidtv.ui.base.LocalTextStyle
+import org.jellyfin.androidtv.ui.base.ProvideTextStyle
 import org.jellyfin.androidtv.ui.base.Text
 import org.jellyfin.androidtv.ui.base.button.Button
 import org.jellyfin.androidtv.ui.base.button.ButtonDefaults
@@ -70,70 +72,74 @@ class TorrentsFragment : Fragment() {
 		val gridFocusRequester = remember { FocusRequester() }
 		LaunchedEffect(state.configured) { viewModel.loadRows() }
 
-		Column(modifier = Modifier.fillMaxSize()) {
-			MainToolbar(MainToolbarActiveButton.Torrents)
+		// Base Text falls back to black without a style color; use the theme's text color on the dark background.
+		ProvideTextStyle(LocalTextStyle.current.copy(color = JellyfinTheme.colorScheme.onBackground)) {
+			Column(modifier = Modifier.fillMaxSize()) {
+				MainToolbar(MainToolbarActiveButton.Torrents)
 
-			if (state.configured && !showSettings) {
-				SearchRow(
-					query = query,
-					onQueryChange = { query = it },
-					onSubmit = {
-						viewModel.search(query)
-						// Move focus off the text field so TV keyboards close.
-						runCatching { gridFocusRequester.requestFocus() }
-					},
-					showClear = state.results.isNotEmpty() || state.searching,
-					onClear = {
-						query = ""
-						viewModel.clearSearch()
-					},
-				)
-			}
-
-			HeaderRow(
-				state = state,
-				showFilters = state.configured && !showSettings,
-				onFilter = viewModel::setTypeFilter,
-				onQuality = viewModel::setQuality,
-				onSettings = { showSettings = !showSettings },
-			)
-
-			Box(modifier = Modifier.fillMaxSize()) {
-				when {
-					!state.configured || showSettings -> TorrentSettingsForm(
-						initialUrl = viewModel.qbitUrl,
-						initialUsername = viewModel.qbitUsername,
-						initialPassword = viewModel.qbitPassword,
-						initialTmdbKey = viewModel.tmdbApiKey,
-						onSave = { url, user, password, tmdbKey ->
-							viewModel.saveSettings(url, user, password, tmdbKey)
-							showSettings = false
+				if (state.configured && !showSettings) {
+					SearchRow(
+						query = query,
+						onQueryChange = { query = it },
+						onSubmit = {
+							viewModel.search(query)
+							// Move focus off the text field so TV keyboards close.
+							runCatching { gridFocusRequester.requestFocus() }
 						},
-						modifier = Modifier.padding(horizontal = 48.dp, vertical = 8.dp),
+						showClear = state.results.isNotEmpty() || state.searching,
+						onClear = {
+							query = ""
+							viewModel.clearSearch()
+						},
 					)
+				}
 
-					state.visibleItems.isEmpty() && state.error != null -> TorrentMessage(
-						stringResource(R.string.torrents_error, state.error.orEmpty()),
-					)
+				HeaderRow(
+					state = state,
+					showFilters = state.configured && !showSettings,
+					onFilter = viewModel::setTypeFilter,
+					onQuality = viewModel::setQuality,
+					onSettings = { showSettings = !showSettings },
+				)
 
-					state.visibleItems.isEmpty() && state.searching -> TorrentMessage(stringResource(R.string.torrents_searching))
+				Box(modifier = Modifier.fillMaxSize()) {
+					when {
+						!state.configured || showSettings -> TorrentSettingsForm(
+							initialUrl = viewModel.qbitUrl,
+							initialUsername = viewModel.qbitUsername,
+							initialPassword = viewModel.qbitPassword,
+							initialTmdbKey = viewModel.tmdbApiKey,
+							onSave = { url, user, password, tmdbKey ->
+								viewModel.saveSettings(url, user, password, tmdbKey)
+								showSettings = false
+							},
+							modifier = Modifier.padding(horizontal = 48.dp, vertical = 8.dp),
+						)
 
-					state.visibleItems.isEmpty() && state.searchQuery.isNotEmpty() -> TorrentMessage(stringResource(R.string.torrents_no_results))
+						state.visibleItems.isEmpty() && state.error != null -> TorrentMessage(
+							stringResource(R.string.torrents_error, state.error.orEmpty()),
+						)
 
-					state.visibleItems.isEmpty() && state.rows.isNotEmpty() -> DiscoverRows(
-						rows = state.rows,
-						downloads = downloads,
-						onOpen = { navigationRepository.navigate(Destinations.torrentMovie(it.key)) },
-					)
+						state.visibleItems.isEmpty() && state.searching -> TorrentMessage(stringResource(R.string.torrents_searching))
 
-					state.visibleItems.isEmpty() -> TorrentMessage(stringResource(R.string.torrents_empty))
+						state.visibleItems.isEmpty() && state.searchQuery.isNotEmpty() -> TorrentMessage(stringResource(R.string.torrents_no_results))
 
-					else -> ResultsGrid(
-						state = state,
-						downloads = downloads,
-						focusRequester = gridFocusRequester,
-						onOpen = { navigationRepository.navigate(Destinations.torrentMovie(it.key)) },
-					)
+						state.visibleItems.isEmpty() && state.rows.isNotEmpty() -> DiscoverRows(
+							rows = state.rows,
+							downloads = downloads,
+							focusRequester = gridFocusRequester,
+							onOpen = { navigationRepository.navigate(Destinations.torrentMovie(it.key)) },
+						)
+
+						state.visibleItems.isEmpty() -> TorrentMessage(stringResource(R.string.torrents_empty))
+
+						else -> ResultsGrid(
+							state = state,
+							downloads = downloads,
+							focusRequester = gridFocusRequester,
+							onOpen = { navigationRepository.navigate(Destinations.torrentMovie(it.key)) },
+						)
+					}
 				}
 			}
 		}
@@ -285,13 +291,17 @@ private fun ResultsGrid(
 private fun DiscoverRows(
 	rows: List<DiscoverRow>,
 	downloads: List<DownloadDto>,
+	focusRequester: FocusRequester,
 	onOpen: (TorrentMovieDto) -> Unit,
 ) {
+	// Start on the rows, not the search box, so pressing down doesn't open the keyboard.
+	LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
 	LazyColumn(
 		verticalArrangement = Arrangement.spacedBy(20.dp),
 		contentPadding = PaddingValues(vertical = 12.dp),
 		modifier = Modifier
 			.fillMaxSize()
+			.focusRequester(focusRequester)
 			.focusRestorer()
 			.focusGroup(),
 	) {
