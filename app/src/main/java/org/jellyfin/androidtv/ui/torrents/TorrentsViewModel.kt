@@ -61,17 +61,11 @@ class TorrentsViewModel(
 	val qbitPassword get() = userPreferences[UserPreferences.qbittorrentPassword]
 	val tmdbApiKey get() = userPreferences[UserPreferences.tmdbApiKey]
 
-	private fun initialState(): TorrentsUiState {
-		// Show the last search again when coming back to the screen.
-		val last = repository.lastSearch.value
-		val items = repository.items.value
-		return TorrentsUiState(
-			configured = repository.isConfigured,
-			quality = userPreferences[UserPreferences.torrentQuality],
-			searchQuery = last?.first.orEmpty(),
-			results = last?.second?.mapNotNull { items[it] }.orEmpty(),
-		)
-	}
+	// A fresh screen opens on the trending rows; coming back from a title keeps this view model and its search.
+	private fun initialState() = TorrentsUiState(
+		configured = repository.isConfigured,
+		quality = userPreferences[UserPreferences.torrentQuality],
+	)
 
 	fun setTypeFilter(filter: TorrentTypeFilter) {
 		_state.update { it.copy(typeFilter = filter) }
