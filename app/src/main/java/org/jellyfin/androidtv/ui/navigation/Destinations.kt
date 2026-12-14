@@ -24,6 +24,7 @@ import org.jellyfin.androidtv.ui.player.photo.PhotoPlayerFragment
 import org.jellyfin.androidtv.ui.player.video.VideoPlayerFragment
 import org.jellyfin.androidtv.ui.search.SearchFragment
 import org.jellyfin.androidtv.ui.torrents.TorrentMovieFragment
+import org.jellyfin.androidtv.ui.torrents.TorrentPersonFragment
 import org.jellyfin.androidtv.ui.torrents.TorrentsFragment
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.ItemSortBy
@@ -43,6 +44,9 @@ object Destinations {
 	val torrents = fragmentDestination<TorrentsFragment>()
 	fun torrentMovie(key: String) = fragmentDestination<TorrentMovieFragment> {
 		putString(TorrentMovieFragment.EXTRA_KEY, key)
+	}
+	fun torrentPerson(personId: Int) = fragmentDestination<TorrentPersonFragment> {
+		putInt(TorrentPersonFragment.EXTRA_PERSON_ID, personId)
 	}
 
 	// Browsing

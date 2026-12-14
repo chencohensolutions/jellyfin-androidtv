@@ -16,7 +16,38 @@ data class PersonDto(
 	val name: String = "",
 	val character: String? = null,
 	val profileUrl: String? = null,
+	/** TMDB person id; 0 when unknown. */
+	val id: Int = 0,
 )
+
+/** One title in a person's filmography. */
+data class CreditDto(
+	val info: TmdbInfo,
+	/** Character for actors, job(s) for crew, e.g. "Director, Writer". */
+	val role: String? = null,
+	/** Episodes worked on, for TV shows. */
+	val episodes: Int = 0,
+	val popularity: Double = 0.0,
+	val date: String? = null,
+)
+
+/** A TMDB person with their filmography grouped by department. */
+data class PersonDetailsDto(
+	val id: Int,
+	val name: String,
+	val biography: String? = null,
+	val profileUrl: String? = null,
+	val knownFor: String? = null,
+	val birthday: String? = null,
+	val placeOfBirth: String? = null,
+	val acting: List<CreditDto> = emptyList(),
+	val directing: List<CreditDto> = emptyList(),
+	val writing: List<CreditDto> = emptyList(),
+	val producing: List<CreditDto> = emptyList(),
+)
+
+/** Whether a title is already in the Jellyfin library. */
+enum class LibraryStatus { IN_LIBRARY, WATCHED }
 
 /** Full TMDB details shown on the item page. */
 data class DetailsDto(
@@ -30,6 +61,11 @@ data class DetailsDto(
 	val countries: List<String>? = null,
 	val directors: List<String>? = null,
 	val cast: List<PersonDto>? = null,
+	/** Directors (movies) or creators (TV), with ids. */
+	val directorPeople: List<PersonDto>? = null,
+	val writers: List<PersonDto>? = null,
+	/** At most 5 producers. */
+	val producers: List<PersonDto>? = null,
 	val rating: Double = 0.0,
 	val voteCount: Int = 0,
 	val seasons: Int = 0,
@@ -191,3 +227,13 @@ enum class TorrentQuality(private val suffixes: List<String>, private val resolu
 enum class DiscoverRowType { NEW_DIGITAL, TRENDING_MOVIES, TRENDING_SHOWS }
 
 data class DiscoverRow(val type: DiscoverRowType, val items: List<TorrentMovieDto>)
+
+/** Downloads of this item: by torrent, or by TMDB id (e.g. started from another search or screen). */
+fun downloadsFor(item: TorrentMovieDto, downloads: List<DownloadDto>): List<DownloadDto> {
+	val ids = item.torrentList.mapTo(HashSet()) { it.id }
+	val tmdbId = item.tmdb?.id
+	return downloads.filter { download ->
+		download.torrentId in ids ||
+			(tmdbId != null && download.tmdbId == tmdbId && (download.type ?: TorrentMovieDto.TYPE_MOVIE) == item.type)
+	}
+}

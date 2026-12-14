@@ -70,7 +70,11 @@ class TorrentsFragment : Fragment() {
 		var showSettings by rememberSaveable { mutableStateOf(false) }
 		var query by rememberSaveable { mutableStateOf(state.searchQuery) }
 		val gridFocusRequester = remember { FocusRequester() }
-		LaunchedEffect(state.configured) { viewModel.loadRows() }
+		val library by viewModel.library.collectAsState()
+		LaunchedEffect(state.configured) {
+			viewModel.loadRows()
+			viewModel.refreshLibrary()
+		}
 
 		// Base Text falls back to black without a style color; use the theme's text color on the dark background.
 		ProvideTextStyle(LocalTextStyle.current.copy(color = JellyfinTheme.colorScheme.onBackground)) {
@@ -127,6 +131,7 @@ class TorrentsFragment : Fragment() {
 						state.visibleItems.isEmpty() && state.rows.isNotEmpty() -> DiscoverRows(
 							rows = state.rows,
 							downloads = downloads,
+							libraryStatus = { viewModel.libraryStatus(it, library) },
 							focusRequester = gridFocusRequester,
 							onOpen = { navigationRepository.navigate(Destinations.torrentMovie(it.key)) },
 						)
@@ -136,6 +141,7 @@ class TorrentsFragment : Fragment() {
 						else -> ResultsGrid(
 							state = state,
 							downloads = downloads,
+							libraryStatus = { viewModel.libraryStatus(it, library) },
 							focusRequester = gridFocusRequester,
 							onOpen = { navigationRepository.navigate(Destinations.torrentMovie(it.key)) },
 						)
@@ -245,6 +251,7 @@ private fun HeaderRow(
 private fun ResultsGrid(
 	state: TorrentsUiState,
 	downloads: List<DownloadDto>,
+	libraryStatus: (TorrentMovieDto) -> LibraryStatus?,
 	focusRequester: FocusRequester,
 	onOpen: (TorrentMovieDto) -> Unit,
 ) {
@@ -274,12 +281,12 @@ private fun ResultsGrid(
 				.focusGroup(),
 		) {
 			items(state.visibleItems, key = { it.key }) { movie ->
-				val ids = movie.torrentList.mapTo(HashSet()) { it.id }
-				val itemDownloads = downloads.filter { it.torrentId in ids }
+				val itemDownloads = downloadsFor(movie, downloads)
 				TorrentMovieCard(
 					movie = movie,
 					download = itemDownloads.firstOrNull { it.isActive } ?: itemDownloads.firstOrNull(),
 					onClick = { onOpen(movie) },
+					libraryStatus = libraryStatus(movie),
 				)
 			}
 		}
@@ -291,6 +298,7 @@ private fun ResultsGrid(
 private fun DiscoverRows(
 	rows: List<DiscoverRow>,
 	downloads: List<DownloadDto>,
+	libraryStatus: (TorrentMovieDto) -> LibraryStatus?,
 	focusRequester: FocusRequester,
 	onOpen: (TorrentMovieDto) -> Unit,
 ) {
@@ -321,12 +329,13 @@ private fun DiscoverRows(
 						.focusGroup(),
 				) {
 					items(row.items, key = { it.key }) { movie ->
-						val tmdbId = movie.tmdb?.id
+						val itemDownloads = downloadsFor(movie, downloads)
 						TorrentMovieCard(
 							movie = movie,
-							download = downloads.firstOrNull { tmdbId != null && it.tmdbId == tmdbId && it.type == movie.type },
+							download = itemDownloads.firstOrNull { it.isActive } ?: itemDownloads.firstOrNull(),
 							onClick = { onOpen(movie) },
 							modifier = Modifier.width(150.dp),
+							libraryStatus = libraryStatus(movie),
 						)
 					}
 				}

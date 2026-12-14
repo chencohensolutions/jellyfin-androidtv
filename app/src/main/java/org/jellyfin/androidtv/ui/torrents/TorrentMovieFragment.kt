@@ -59,6 +59,9 @@ import org.jellyfin.androidtv.ui.base.button.ButtonDefaults
 import org.jellyfin.androidtv.ui.composable.AsyncImage
 import org.jellyfin.androidtv.ui.shared.toolbar.MainToolbar
 import org.jellyfin.androidtv.ui.shared.toolbar.MainToolbarActiveButton
+import org.jellyfin.androidtv.ui.navigation.Destinations
+import org.jellyfin.androidtv.ui.navigation.NavigationRepository
+import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import java.util.Locale
 
@@ -72,6 +75,7 @@ class TorrentMovieFragment : Fragment() {
 	}
 
 	private val viewModel by viewModel<TorrentsViewModel>()
+	private val navigationRepository by inject<NavigationRepository>()
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
@@ -85,7 +89,9 @@ class TorrentMovieFragment : Fragment() {
 	) = content {
 		val state by viewModel.state.collectAsState()
 		val downloads by viewModel.downloads.collectAsState()
+		val library by viewModel.library.collectAsState()
 		val item = state.detail
+		LaunchedEffect(Unit) { viewModel.refreshLibrary() }
 
 		// Base Text falls back to black without a style color; use the theme's text color on the dark background.
 		ProvideTextStyle(LocalTextStyle.current.copy(color = JellyfinTheme.colorScheme.onBackground)) {
@@ -101,6 +107,11 @@ class TorrentMovieFragment : Fragment() {
 						error = state.error,
 						onDownload = { torrent -> viewModel.download(item, torrent) },
 						onCancel = viewModel::cancelDownload,
+						libraryStatus = viewModel.libraryStatus(item, library),
+						directorCredits = state.directorCredits,
+						creditStatus = { credit -> library["${credit.info.mediaType}-${credit.info.id}"] },
+						onPerson = { navigationRepository.navigate(Destinations.torrentPerson(it.id)) },
+						onCredit = { navigationRepository.navigate(Destinations.torrentMovie(viewModel.openCredit(it.info))) },
 					)
 
 					state.detailLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -137,6 +148,11 @@ private fun TorrentItemDetails(
 	error: String?,
 	onDownload: (TorrentDto) -> Unit,
 	onCancel: (DownloadDto) -> Unit,
+	libraryStatus: LibraryStatus?,
+	directorCredits: List<CreditDto>,
+	creditStatus: (CreditDto) -> LibraryStatus?,
+	onPerson: (PersonDto) -> Unit,
+	onCredit: (CreditDto) -> Unit,
 ) {
 	val details = item.details
 	val firstFocus = remember { FocusRequester() }
@@ -148,6 +164,11 @@ private fun TorrentItemDetails(
 	}.filterValues { it.size > 1 } // a filter with one option filters nothing
 
 	LaunchedEffect(item.key) { runCatching { firstFocus.requestFocus() } }
+	val creatorRole = stringResource(R.string.torrents_created_by)
+	val crew = details?.let { d ->
+		d.directorPeople.orEmpty().map { if (it.character.isNullOrBlank()) it.copy(character = creatorRole) else it } +
+			d.writers.orEmpty() + d.producers.orEmpty()
+	}.orEmpty()
 
 	Box(modifier = Modifier.fillMaxSize()) {
 		item.tmdb?.backdropUrl?.let { backdrop ->
@@ -205,6 +226,15 @@ private fun TorrentItemDetails(
 					Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
 						val title = if (item.year > 0) "${item.displayTitle} (${item.year})" else item.displayTitle
 						Text(title, fontSize = 28.sp)
+						val active = downloadsFor(item, downloads).let { list -> list.firstOrNull { it.isActive } ?: list.firstOrNull() }
+						val label = when {
+							active != null && !active.isCompleted ->
+								stringResource(R.string.torrents_label_downloading) + String.format(Locale.US, " %.0f%%", active.progress * 100)
+							active != null -> stringResource(R.string.torrents_downloaded)
+							libraryStatus != null -> stringResource(libraryLabel(libraryStatus))
+							else -> null
+						}
+						label?.let { TorrentBadge(it) }
 						details?.tagline?.takeIf { it.isNotBlank() }?.let {
 							Text(it, fontSize = 15.sp, color = JellyfinTheme.colorScheme.listCaption)
 						}
@@ -227,7 +257,19 @@ private fun TorrentItemDetails(
 						Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
 							Text(stringResource(R.string.torrents_cast), fontSize = 18.sp)
 							LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-								items(cast) { person -> CastMember(person) }
+								items(cast) { person -> PersonCard(person, onClick = { onPerson(person) }) }
+							}
+						}
+					}
+				}
+
+				// Directors (or creators), writers and up to 5 producers in one row; each opens a filmography.
+				if (crew.isNotEmpty()) {
+					item(key = "crew") {
+						Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+							Text(stringResource(R.string.torrents_crew), fontSize = 18.sp)
+							LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+								items(crew) { person -> PersonCard(person, onClick = { onPerson(person) }) }
 							}
 						}
 					}
@@ -277,6 +319,26 @@ private fun TorrentItemDetails(
 						modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
 					)
 				}
+
+				val director = details?.directorPeople?.firstOrNull()
+				if (director != null && directorCredits.isNotEmpty()) {
+					item(key = "director-credits") {
+						Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
+							Text(stringResource(R.string.torrents_more_from, director.name), fontSize = 18.sp)
+							LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+								items(directorCredits, key = { it.info.mediaType + it.info.id }) { credit ->
+									CreditCard(
+										credit = credit,
+										libraryStatus = creditStatus(credit),
+										download = null,
+										onClick = { onCredit(credit) },
+										modifier = Modifier.width(130.dp),
+									)
+								}
+							}
+						}
+					}
+				}
 			}
 		}
 	}
@@ -302,36 +364,6 @@ private fun Fact(label: String, value: String) {
 	Column {
 		Text(label, fontSize = 12.sp, color = JellyfinTheme.colorScheme.listOverline)
 		Text(value, fontSize = 14.sp)
-	}
-}
-
-@Composable
-private fun CastMember(person: PersonDto) {
-	Column(
-		horizontalAlignment = Alignment.CenterHorizontally,
-		modifier = Modifier.width(90.dp),
-	) {
-		Box(
-			modifier = Modifier
-				.size(72.dp)
-				.clip(CircleShape)
-				.background(JellyfinTheme.colorScheme.surface),
-		) {
-			person.profileUrl?.let {
-				AsyncImage(url = it, aspectRatio = 1f, scaleType = ImageView.ScaleType.CENTER_CROP, modifier = Modifier.fillMaxSize())
-			}
-		}
-		Text(person.name, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-		person.character?.takeIf { it.isNotBlank() }?.let {
-			Text(
-				it,
-				fontSize = 11.sp,
-				maxLines = 1,
-				overflow = TextOverflow.Ellipsis,
-				textAlign = TextAlign.Center,
-				color = JellyfinTheme.colorScheme.listCaption,
-			)
-		}
 	}
 }
 

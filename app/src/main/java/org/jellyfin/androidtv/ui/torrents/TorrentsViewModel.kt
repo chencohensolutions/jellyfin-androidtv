@@ -26,6 +26,11 @@ data class TorrentsUiState(
 	val rows: List<DiscoverRow> = emptyList(),
 	/** True while torrents are searched for the item on the details screen. */
 	val searchingTorrents: Boolean = false,
+	/** Other titles by the item's first director, newest first. */
+	val directorCredits: List<CreditDto> = emptyList(),
+	/** The person shown on the filmography screen. */
+	val person: PersonDetailsDto? = null,
+	val personLoading: Boolean = false,
 	/** The item shown on the details screen. */
 	val detail: TorrentMovieDto? = null,
 	val detailLoading: Boolean = false,
@@ -53,6 +58,15 @@ class TorrentsViewModel(
 
 	/** Live download progress (polled while collected). */
 	val downloads: StateFlow<List<DownloadDto>> = repository.downloads
+
+	/** Titles already in the Jellyfin library, by "movie-<tmdbId>" / "tv-<tmdbId>". */
+	val library: StateFlow<Map<String, LibraryStatus>> = repository.library
+
+	fun libraryStatus(item: TorrentMovieDto, library: Map<String, LibraryStatus>) = repository.libraryStatus(item, library)
+
+	fun refreshLibrary() {
+		viewModelScope.launch { repository.refreshLibrary() }
+	}
 
 	private var searchJob: Job? = null
 
@@ -115,8 +129,31 @@ class TorrentsViewModel(
 		viewModelScope.launch {
 			val item = repository.itemWithDetails(key)
 			_state.update { it.copy(detail = item ?: it.detail, detailLoading = false) }
-			// Titles opened from a trending row have no torrents yet: search for them now.
-			if (item != null && item.torrents == null) searchTorrentsFor(key)
+			if (item == null) return@launch
+			item.details?.directorPeople?.firstOrNull()?.let { loadDirectorCredits(it.id, item) }
+			// Search again for this exact title: it finds versions the broader search missed,
+			// and titles from trending rows or filmographies have no torrents yet at all.
+			if (item.tmdb != null || item.torrents == null) searchTorrentsFor(key)
+		}
+	}
+
+	private fun loadDirectorCredits(personId: Int, item: TorrentMovieDto) {
+		if (personId == 0) return
+		viewModelScope.launch {
+			val person = repository.person(personId) ?: return@launch
+			val credits = person.directing.filterNot { it.info.id == item.tmdb?.id && it.info.mediaType == item.type }
+			_state.update { it.copy(directorCredits = credits) }
+		}
+	}
+
+	/** Registers a filmography title and returns its key, to open its page (which searches its torrents). */
+	fun openCredit(info: TmdbInfo): String = repository.registerTmdbItem(info)
+
+	fun showPerson(id: Int) {
+		_state.update { it.copy(personLoading = true) }
+		viewModelScope.launch {
+			val person = repository.person(id)
+			_state.update { it.copy(person = person, personLoading = false) }
 		}
 	}
 

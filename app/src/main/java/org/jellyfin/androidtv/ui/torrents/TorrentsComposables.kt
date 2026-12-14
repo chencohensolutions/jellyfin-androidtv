@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -38,6 +39,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.jellyfin.androidtv.R
@@ -58,6 +62,7 @@ fun TorrentMovieCard(
 	download: DownloadDto?,
 	onClick: () -> Unit,
 	modifier: Modifier = Modifier,
+	libraryStatus: LibraryStatus? = null,
 ) {
 	val interactionSource = remember { MutableInteractionSource() }
 	val focused by interactionSource.collectIsFocusedAsState()
@@ -120,7 +125,7 @@ fun TorrentMovieCard(
 				}
 			}
 
-			download?.let { download ->
+			if (download != null) {
 				Box(
 					modifier = Modifier
 						.align(Alignment.BottomCenter)
@@ -131,9 +136,19 @@ fun TorrentMovieCard(
 					if (download.isCompleted) {
 						Text(stringResource(R.string.torrents_downloaded), fontSize = 12.sp)
 					} else {
-						TorrentProgressBar(download.progress.toFloat())
+						Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+							Text(stringResource(R.string.torrents_label_downloading), fontSize = 12.sp)
+							TorrentProgressBar(download.progress.toFloat())
+						}
 					}
 				}
+			} else if (libraryStatus != null) {
+				TorrentBadge(
+					text = stringResource(libraryLabel(libraryStatus)),
+					modifier = Modifier
+						.align(Alignment.BottomStart)
+						.padding(6.dp),
+				)
 			}
 		}
 
@@ -148,6 +163,83 @@ fun TorrentMovieCard(
 			Text(
 				text = movie.year.toString(),
 				fontSize = 12.sp,
+				color = JellyfinTheme.colorScheme.listCaption,
+			)
+		}
+	}
+}
+
+fun libraryLabel(status: LibraryStatus) = when (status) {
+	LibraryStatus.WATCHED -> R.string.torrents_label_watched
+	LibraryStatus.IN_LIBRARY -> R.string.torrents_label_in_library
+}
+
+/** A filmography title as a poster card; opening it searches its torrents. */
+@Composable
+fun CreditCard(
+	credit: CreditDto,
+	libraryStatus: LibraryStatus?,
+	download: DownloadDto?,
+	onClick: () -> Unit,
+	modifier: Modifier = Modifier,
+) {
+	val info = credit.info
+	Column(modifier = modifier) {
+		TorrentMovieCard(
+			movie = TorrentMovieDto(
+				key = "tmdb-${info.mediaType}-${info.id}",
+				type = info.mediaType ?: TorrentMovieDto.TYPE_MOVIE,
+				title = info.title,
+				year = info.year,
+				tmdb = info,
+			),
+			download = download,
+			onClick = onClick,
+			libraryStatus = libraryStatus,
+		)
+		val role = listOfNotNull(
+			credit.role?.takeIf { it.isNotBlank() },
+			credit.episodes.takeIf { it > 0 && info.mediaType == TorrentMovieDto.TYPE_TV }?.let {
+				pluralStringResource(R.plurals.torrents_episodes, it, it)
+			},
+		).joinToString(" · ")
+		if (role.isNotEmpty()) {
+			Text(role, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = JellyfinTheme.colorScheme.listCaption)
+		}
+	}
+}
+
+/** Round photo with name and role; opens the person's filmography. */
+@Composable
+fun PersonCard(person: PersonDto, onClick: () -> Unit, modifier: Modifier = Modifier) {
+	val interactionSource = remember { MutableInteractionSource() }
+	val focused by interactionSource.collectIsFocusedAsState()
+	Column(
+		horizontalAlignment = Alignment.CenterHorizontally,
+		modifier = modifier
+			.width(96.dp)
+			.scale(if (focused) 1.08f else 1f)
+			.clickable(interactionSource = interactionSource, indication = null, enabled = person.id != 0, onClick = onClick),
+	) {
+		Box(
+			modifier = Modifier
+				.size(72.dp)
+				.clip(CircleShape)
+				.background(JellyfinTheme.colorScheme.surface)
+				.border(3.dp, if (focused) Color.White else Color.Transparent, CircleShape),
+		) {
+			person.profileUrl?.let {
+				AsyncImage(url = it, aspectRatio = 1f, scaleType = ImageView.ScaleType.CENTER_CROP, modifier = Modifier.fillMaxSize())
+			}
+		}
+		Text(person.name, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+		person.character?.takeIf { it.isNotBlank() }?.let {
+			Text(
+				it,
+				fontSize = 11.sp,
+				maxLines = 1,
+				overflow = TextOverflow.Ellipsis,
+				textAlign = TextAlign.Center,
 				color = JellyfinTheme.colorScheme.listCaption,
 			)
 		}

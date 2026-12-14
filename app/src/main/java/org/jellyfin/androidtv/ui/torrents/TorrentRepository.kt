@@ -22,12 +22,16 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.ApiClient
+import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.api.client.extensions.libraryStructureApi
+import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.ItemFields
 import timber.log.Timber
 import java.security.MessageDigest
 import java.util.Locale
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -178,11 +182,16 @@ class TorrentRepository(
 	/** TMDB match per item key (only matched items have one). */
 	private val matchesByKey = java.util.concurrent.ConcurrentHashMap<String, TmdbInfo>()
 
+	/**
+	 * Groups torrents into items and stores them. Torrents found earlier for the same item (e.g. by the
+	 * search that listed it, then the search when it was opened) are kept, so versions add up.
+	 */
 	private fun groupAndStore(torrents: List<TorrentDto>): List<TorrentMovieDto> {
 		val items = torrents.groupBy { it.movieKey }.map { (key, list) ->
 			val first = list.first()
-			val match = matchesByKey[key]
 			val existing = _items.value[key]
+			val match = matchesByKey[key] ?: existing?.tmdb
+			val merged = (existing?.torrentList.orEmpty().associateBy { it.id } + list.associateBy { it.id }).values
 			TorrentMovieDto(
 				key = key,
 				type = first.parsed.type ?: TorrentMovieDto.TYPE_MOVIE,
@@ -190,17 +199,71 @@ class TorrentRepository(
 				year = match?.year ?: first.parsed.year,
 				tmdb = match,
 				details = existing?.details,
-				torrents = list.sortedWith(
+				torrents = merged.sortedWith(
 					compareBy<TorrentDto> { it.episode.orEmpty() }
 						.thenByDescending { it.parsed.qualityScore }
 						.thenByDescending { it.seeds },
 				),
-				maxSeeds = list.maxOf { it.seeds },
+				maxSeeds = merged.maxOf { it.seeds },
 			)
 		}.sortedByDescending { it.maxSeeds }
 		_items.update { current -> current + items.associateBy { it.key } }
-		return items
+		// Only titles TMDB identified are shown; the rest are usually fakes or badly named releases.
+		return items.filter { it.tmdb != null }
 	}
+
+	/** Adds a TMDB title (e.g. from a filmography) as an item without torrents, and returns its key. */
+	fun registerTmdbItem(info: TmdbInfo): String {
+		val type = info.mediaType ?: TorrentMovieDto.TYPE_MOVIE
+		val key = "tmdb-$type-${info.id}"
+		matchesByKey[key] = info
+		_items.update { current ->
+			if (key in current) current else current + (key to TorrentMovieDto(key = key, type = type, title = info.title, year = info.year, tmdb = info))
+		}
+		return key
+	}
+
+	suspend fun person(id: Int) = tmdb.person(id)
+
+	// Jellyfin library: which titles are already there, and watched
+
+	private val _library = MutableStateFlow<Map<String, LibraryStatus>>(emptyMap())
+
+	/** Library status by "movie-<tmdbId>" / "tv-<tmdbId>". */
+	val library: StateFlow<Map<String, LibraryStatus>> = _library.asStateFlow()
+	private var libraryLoadedAt = 0L
+
+	/** Reads the user's movies and shows with their TMDB ids and played state; refreshed at most every few minutes. */
+	suspend fun refreshLibrary() {
+		if (System.currentTimeMillis() - libraryLoadedAt < LIBRARY_CACHE.inWholeMilliseconds) return
+		libraryLoadedAt = System.currentTimeMillis()
+		val items = runCatching {
+			withContext(Dispatchers.IO) {
+				api.itemsApi.getItems(
+					includeItemTypes = setOf(BaseItemKind.MOVIE, BaseItemKind.SERIES),
+					recursive = true,
+					fields = setOf(ItemFields.PROVIDER_IDS),
+					enableUserData = true,
+					enableImages = false,
+				).content.items
+			}
+		}.onFailure {
+			Timber.w(it, "Could not read the Jellyfin library")
+			libraryLoadedAt = 0
+		}.getOrNull() ?: return
+		_library.value = buildMap {
+			for (item in items) {
+				val tmdbId = item.providerIds?.entries?.firstOrNull { it.key.equals("Tmdb", ignoreCase = true) }?.value ?: continue
+				val type = if (item.type == BaseItemKind.SERIES) TorrentMovieDto.TYPE_TV else TorrentMovieDto.TYPE_MOVIE
+				val status = if (item.userData?.played == true) LibraryStatus.WATCHED else LibraryStatus.IN_LIBRARY
+				// A title can be in two libraries; watched wins.
+				if (get("$type-$tmdbId") != LibraryStatus.WATCHED) put("$type-$tmdbId", status)
+			}
+		}
+	}
+
+	fun libraryStatus(item: TorrentMovieDto, library: Map<String, LibraryStatus>): LibraryStatus? =
+		item.tmdb?.let { library["${item.type}-${it.id}"] }
 
 	/** Item with full TMDB details (fetched once). */
 	suspend fun itemWithDetails(key: String): TorrentMovieDto? {
@@ -346,6 +409,7 @@ class TorrentRepository(
 		private val SEARCH_POLL = 1.5.seconds
 		private val SEARCH_TIMEOUT = 60.seconds
 		private val DISCOVER_CACHE = 6.hours
+		private val LIBRARY_CACHE = 5.minutes
 		private val SEARCH_UNSAFE = Regex("[^\\p{L}\\p{N}']+")
 		private val ACTIVE_POLL = 3.seconds
 		private val IDLE_POLL = 30.seconds

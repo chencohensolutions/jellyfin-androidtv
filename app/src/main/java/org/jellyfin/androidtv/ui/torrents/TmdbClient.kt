@@ -68,8 +68,15 @@ class TmdbClient(
 			countries = raw.productionCountries.map { it.name },
 			directors = if (isTv) raw.createdBy.map { it.name } else raw.credits.crew.filter { it.job == "Director" }.map { it.name },
 			cast = raw.credits.cast.take(MAX_CAST).map {
-				PersonDto(it.name, it.character, it.profilePath?.let { p -> IMAGE_BASE + "w185" + p })
+				PersonDto(it.name, it.character, it.profilePath?.let { p -> IMAGE_BASE + "w185" + p }, it.id)
 			},
+			directorPeople = if (isTv) {
+				raw.createdBy.map { PersonDto(it.name, null, it.profilePath?.let { p -> IMAGE_BASE + "w185" + p }, it.id) }
+			} else {
+				raw.credits.crew.filter { it.job == "Director" }.toPeople()
+			},
+			writers = raw.credits.crew.filter { it.department == "Writing" }.toPeople().take(MAX_WRITERS),
+			producers = raw.credits.crew.filter { it.job == "Producer" }.toPeople().take(MAX_PRODUCERS),
 			rating = raw.voteAverage,
 			voteCount = raw.voteCount,
 			seasons = raw.numberOfSeasons,
@@ -207,18 +214,141 @@ class TmdbClient(
 		@SerialName("vote_average") val voteAverage: Double = 0.0,
 	)
 
+	/** One entry per person, listing all their jobs, e.g. "Screenplay, Story". */
+	private fun List<CrewRaw>.toPeople(): List<PersonDto> = groupBy { it.id }.map { (id, jobs) ->
+		val first = jobs.first()
+		PersonDto(first.name, jobs.map { it.job }.distinct().joinToString(", "), first.profilePath?.let { IMAGE_BASE + "w185" + it }, id)
+	}
+
+	/** A person's details and filmography, grouped by department. */
+	suspend fun person(id: Int): PersonDetailsDto? {
+		if (!isConfigured) return null
+		personCache[id]?.let { return it }
+		val raw = runCatching {
+			json.decodeFromString<RawPerson>(
+				get("/person/$id", mapOf("append_to_response" to "combined_credits", "language" to LIST_LANGUAGE)),
+			)
+		}.getOrNull() ?: return null
+
+		fun credits(entries: List<RawCredit>, role: (List<RawCredit>) -> String?): List<CreditDto> = entries
+			.filter { !it.video && (it.mediaType == "movie" || it.mediaType == "tv") }
+			.groupBy { it.mediaType + it.id }
+			.map { (_, list) ->
+				val first = list.first()
+				val type = if (first.mediaType == "tv") TorrentMovieDto.TYPE_TV else TorrentMovieDto.TYPE_MOVIE
+				CreditDto(
+					info = first.toInfo(type),
+					role = role(list),
+					episodes = list.sumOf { it.episodeCount },
+					popularity = first.popularity,
+					date = first.releaseDate ?: first.firstAirDate,
+				)
+			}
+			// Newest first; titles without a date (unannounced) go last.
+			.sortedWith(compareByDescending<CreditDto> { it.date.orEmpty() })
+
+		val crew = raw.combinedCredits.crew
+		val person = PersonDetailsDto(
+			id = raw.id,
+			name = raw.name,
+			biography = raw.biography,
+			profileUrl = raw.profilePath?.let { IMAGE_BASE + "h632" + it },
+			knownFor = raw.knownForDepartment,
+			birthday = raw.birthday,
+			placeOfBirth = raw.placeOfBirth,
+			// Skip talk shows and award ceremonies where actors appear as themselves.
+			acting = credits(raw.combinedCredits.cast.filter { it.character?.contains("Self", ignoreCase = true) != true }) { list ->
+				list.mapNotNull { it.character?.takeIf(String::isNotBlank) }.distinct().joinToString(" / ").ifEmpty { null }
+			},
+			directing = credits(crew.filter { it.job == "Director" }) { null },
+			writing = credits(crew.filter { it.department == "Writing" }) { list -> list.mapNotNull { it.job }.distinct().joinToString(", ") },
+			// Producers often have hundreds of credits: keep their 5 most popular.
+			producing = credits(crew.filter { it.job == "Producer" || it.job == "Executive Producer" }) { list ->
+				list.mapNotNull { it.job }.distinct().joinToString(", ")
+			}.sortedByDescending { it.popularity }.take(MAX_PRODUCER_CREDITS),
+		)
+		personCache[id] = person
+		return person
+	}
+
+	private val personCache = ConcurrentHashMap<Int, PersonDetailsDto>()
+
+	private fun RawCredit.toInfo(type: String): TmdbInfo {
+		val isTv = type == TorrentMovieDto.TYPE_TV
+		val date = if (isTv) firstAirDate else releaseDate
+		return TmdbInfo(
+			id = id,
+			mediaType = type,
+			title = (if (isTv) name else title).orEmpty(),
+			year = date?.take(4)?.toIntOrNull() ?: 0,
+			overview = overview,
+			posterUrl = posterPath?.let { IMAGE_BASE + "w500" + it },
+			backdropUrl = backdropPath?.let { IMAGE_BASE + "w1280" + it },
+			rating = voteAverage,
+		)
+	}
+
+	@Serializable
+	private data class RawPerson(
+		val id: Int = 0,
+		val name: String = "",
+		val biography: String? = null,
+		val birthday: String? = null,
+		@SerialName("place_of_birth") val placeOfBirth: String? = null,
+		@SerialName("profile_path") val profilePath: String? = null,
+		@SerialName("known_for_department") val knownForDepartment: String? = null,
+		@SerialName("combined_credits") val combinedCredits: RawCombinedCredits = RawCombinedCredits(),
+	)
+
+	@Serializable
+	private data class RawCombinedCredits(val cast: List<RawCredit> = emptyList(), val crew: List<RawCredit> = emptyList())
+
+	@Serializable
+	private data class RawCredit(
+		val id: Int = 0,
+		@SerialName("media_type") val mediaType: String = "",
+		val title: String? = null,
+		val name: String? = null,
+		@SerialName("release_date") val releaseDate: String? = null,
+		@SerialName("first_air_date") val firstAirDate: String? = null,
+		val overview: String? = null,
+		@SerialName("poster_path") val posterPath: String? = null,
+		@SerialName("backdrop_path") val backdropPath: String? = null,
+		@SerialName("vote_average") val voteAverage: Double = 0.0,
+		val popularity: Double = 0.0,
+		val video: Boolean = false,
+		val character: String? = null,
+		val job: String? = null,
+		val department: String? = null,
+		@SerialName("episode_count") val episodeCount: Int = 0,
+	)
+
 	@Serializable
 	private data class Named(val name: String = "")
 
 	@Serializable
+	private data class CreatorRaw(
+		val id: Int = 0,
+		val name: String = "",
+		@SerialName("profile_path") val profilePath: String? = null,
+	)
+
+	@Serializable
 	private data class CastRaw(
+		val id: Int = 0,
 		val name: String = "",
 		val character: String? = null,
 		@SerialName("profile_path") val profilePath: String? = null,
 	)
 
 	@Serializable
-	private data class CrewRaw(val name: String = "", val job: String = "")
+	private data class CrewRaw(
+		val id: Int = 0,
+		val name: String = "",
+		val job: String = "",
+		val department: String = "",
+		@SerialName("profile_path") val profilePath: String? = null,
+	)
 
 	@Serializable
 	private data class Credits(val cast: List<CastRaw> = emptyList(), val crew: List<CrewRaw> = emptyList())
@@ -243,7 +373,7 @@ class TmdbClient(
 		@SerialName("imdb_id") val imdbId: String? = null,
 		val genres: List<Named> = emptyList(),
 		@SerialName("production_countries") val productionCountries: List<Named> = emptyList(),
-		@SerialName("created_by") val createdBy: List<Named> = emptyList(),
+		@SerialName("created_by") val createdBy: List<CreatorRaw> = emptyList(),
 		@SerialName("external_ids") val externalIds: ExternalIds = ExternalIds(),
 		val credits: Credits = Credits(),
 	)
@@ -257,6 +387,9 @@ class TmdbClient(
 		const val LIST_LANGUAGE = "en-US"
 		const val NEW_DIGITAL_DAYS = 42L
 		const val RELEASE_CHECK_PARALLELISM = 6
+		const val MAX_WRITERS = 6
+		const val MAX_PRODUCERS = 5
+		const val MAX_PRODUCER_CREDITS = 5
 		val DIGITAL_RELEASE_TYPES = 4..5
 
 		// Same key as Jellyfin server's TmdbUtils.ApiKey (MediaBrowser.Providers/Plugins/Tmdb).
