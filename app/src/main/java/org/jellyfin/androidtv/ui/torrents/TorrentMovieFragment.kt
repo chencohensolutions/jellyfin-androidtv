@@ -299,7 +299,7 @@ private fun TorrentItemDetails(
 				ListButton(
 					onClick = { showAll = true },
 					leadingContent = { Icon(ImageVector.vectorResource(R.drawable.ic_add), contentDescription = null) },
-					headingContent = { Text(stringResource(R.string.torrents_show_all, torrents.size)) },
+					headingContent = { Text(pluralStringResource(R.plurals.torrents_show_all, torrents.size, torrents.size)) },
 					modifier = Modifier.padding(horizontal = 48.dp, vertical = Tokens.Space.space2xs),
 				)
 			}
