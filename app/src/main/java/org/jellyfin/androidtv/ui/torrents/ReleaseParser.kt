@@ -9,7 +9,7 @@ object ReleaseParser {
 	private val srcRe = Regex("(?i)\\b(remux|blu-?ray|bdrip|brrip|web-?dl|webrip|web|hdtv|dvdrip|hdrip|cam|ts)\\b")
 	private val codecRe = Regex("(?i)\\b(x265|x264|h[ .]?265|h[ .]?264|hevc|avc|av1)\\b")
 	private val dvRe = Regex("(?i)\\b(dv|dovi|dolby[ .]?vision)\\b")
-	private val hdrRe = Regex("(?i)\\b(hdr10\\+|hdr10|hdr)(?=\\W|$)")
+	private val hdrRe = Regex("(?i)\\b(hdr10(?:\\+|p(?:lus)?)?|hdr)(?=\\W|$)")
 	private val stopRe = Regex(
 		"(?i)\\b(2160p|1080p|720p|480p|4k|uhd|remux|blu-?ray|bdrip|brrip|web-?dl|webrip|hdtv|dvdrip|hdrip|x265|x264|hevc|proper|repack|extended|unrated)\\b",
 	)
@@ -74,10 +74,11 @@ object ReleaseParser {
 		val sources = srcRe.findAll(norm).map { normSource(it.value) }.toList()
 		val source = if ("Remux" in sources) "Remux" else sources.firstOrNull()
 		val codec = codecRe.find(norm)?.value?.let(::normCodec)
-		val hdr = listOfNotNull(
-			if (dvRe.containsMatchIn(norm)) "DV" else null,
-			hdrRe.find(norm)?.value?.uppercase(Locale.ROOT),
-		).joinToString(" ").ifEmpty { null }
+		// Each HDR format is its own tag: "DV HDR10+" is "DV" and "HDR10+"; "HDR10P" and "HDR10Plus" are "HDR10+".
+		val hdr = (
+			listOfNotNull(if (dvRe.containsMatchIn(norm)) "DV" else null) +
+				hdrRe.findAll(norm).map { normHdr(it.value) }.distinct()
+			).joinToString(" ").ifEmpty { null }
 
 		return ParsedInfo(
 			title = title,
@@ -105,6 +106,11 @@ object ReleaseParser {
 		"webdl", "web" -> "WEB-DL"
 		"webrip" -> "WEBRip"
 		else -> value.uppercase(Locale.ROOT)
+	}
+
+	private fun normHdr(value: String) = when (val upper = value.uppercase(Locale.ROOT)) {
+		"HDR10+", "HDR10P", "HDR10PLUS" -> "HDR10+"
+		else -> upper
 	}
 
 	private fun normCodec(value: String) = when (value.lowercase(Locale.ROOT).replace(".", "").replace(" ", "")) {

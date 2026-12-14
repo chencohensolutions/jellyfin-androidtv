@@ -100,6 +100,11 @@
     <string name="torrents_country">Country</string>
     <string name="torrents_language">Language</string>
     <string name="torrents_cast">Cast</string>
+    <string name="torrents_filter_season">Season</string>
+    <string name="torrents_filter_resolution">Resolution</string>
+    <string name="torrents_filter_source">Source</string>
+    <string name="torrents_filter_hdr">HDR</string>
+    <string name="torrents_filter_codec">Codec</string>
     <string name="torrents_versions">Versions (%1$d of %2$d)</string>
     <string name="msg_not_implemented">" not implemented"</string>
     <string name="lbl_latest">Recently added</string>

@@ -85,6 +85,10 @@ data class ParsedInfo(
 	val codec: String? = null,
 	val hdr: String? = null,
 ) {
+	/** Each HDR format on its own: "DV", "HDR", "HDR10", "HDR10+"; empty for SDR. */
+	val hdrTags: List<String>
+		get() = hdr?.split(' ')?.filter { it.isNotBlank() }.orEmpty()
+
 	/** "DV HDR", "DV", "HDR" or null for SDR; the label shown on result cards. */
 	val hdrLabel: String?
 		get() {

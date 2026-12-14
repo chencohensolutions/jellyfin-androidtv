@@ -8,19 +8,17 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -51,11 +49,13 @@ import androidx.compose.ui.unit.sp
 import androidx.core.os.ConfigurationCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.compose.content
+import java.util.Locale
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.data.service.BackgroundService
 import org.jellyfin.androidtv.ui.base.CircularProgressIndicator
 import org.jellyfin.androidtv.ui.base.Icon
 import org.jellyfin.androidtv.ui.base.JellyfinTheme
+import org.jellyfin.androidtv.ui.base.LocalShapes
 import org.jellyfin.androidtv.ui.base.LocalTextStyle
 import org.jellyfin.androidtv.ui.base.ProvideTextStyle
 import org.jellyfin.androidtv.ui.base.Seekbar
@@ -72,7 +72,6 @@ import org.jellyfin.design.Tokens
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import org.koin.compose.koinInject
-import java.util.Locale
 
 /**
  * Item page for a movie or TV show: full TMDB details and every torrent found for it.
@@ -137,17 +136,6 @@ class TorrentMovieFragment : Fragment() {
 	}
 }
 
-/** A tag group the torrent list can be filtered by. */
-private enum class TagGroup { SEASON, RESOLUTION, SOURCE, HDR, CODEC }
-
-private fun TorrentDto.tag(group: TagGroup): String? = when (group) {
-	TagGroup.SEASON -> parsed.season.takeIf { it > 0 }?.let { "S%02d".format(Locale.US, it) }
-	TagGroup.RESOLUTION -> parsed.resolution
-	TagGroup.SOURCE -> parsed.source
-	TagGroup.HDR -> parsed.hdr?.takeIf { it.isNotBlank() } ?: "SDR"
-	TagGroup.CODEC -> parsed.codec
-}?.takeIf { it.isNotBlank() }
-
 /** Versions shown before "Show all": enough to pick from without pushing the cast off the page. */
 private const val COLLAPSED_VERSIONS = 5
 
@@ -171,15 +159,14 @@ private fun TorrentItemDetails(
 	val pageFocus = remember { FocusRequester() }
 	val firstVersionFocus = remember { FocusRequester() }
 	val expandedVersionFocus = remember { FocusRequester() }
-	// Selected tag per group; a torrent is shown when it matches every selected tag.
-	var selected by remember(item.key) { mutableStateOf(mapOf<TagGroup, String>()) }
+	// A torrent is shown when it has every selected tag.
+	var selection by remember(item.key) { mutableStateOf(TagSelection()) }
 	var showAll by remember(item.key) { mutableStateOf(false) }
-	val torrents = item.torrentList.filter { t -> selected.all { (group, value) -> t.tag(group) == value } }
+	val torrents = item.torrentList.filter(selection::matches)
 	val collapsed = !showAll && torrents.size > COLLAPSED_VERSIONS + 1
 	val visibleTorrents = if (collapsed) torrents.take(COLLAPSED_VERSIONS) else torrents
-	val tagOptions = TagGroup.entries.associateWith { group ->
-		item.torrentList.mapNotNull { it.tag(group) }.distinct().sorted()
-	}.filterValues { it.size > 1 } // a filter with one option filters nothing
+	// From every torrent, not just the shown ones, so the filters keep their place while filtering.
+	val tagOptions = tagOptions(item.torrentList)
 
 	// Start on the best version as soon as there is one, so one press downloads it; until then on the first thing to select.
 	val hasTorrents = item.torrentList.isNotEmpty()
@@ -205,9 +192,9 @@ private fun TorrentItemDetails(
 	val listState = rememberLazyListState()
 	val scope = rememberCoroutineScope()
 
-	LazyColumn(
+	TorrentPageColumn(
 		state = listState,
-		contentPadding = PaddingValues(bottom = 27.dp),
+		scope = scope,
 		modifier = Modifier
 			.fillMaxSize()
 			.focusRequester(pageFocus)
@@ -241,30 +228,12 @@ private fun TorrentItemDetails(
 					Text(stringResource(R.string.torrents_no_versions), fontSize = 14.sp, color = JellyfinTheme.colorScheme.listCaption)
 				}
 				if (tagOptions.isNotEmpty()) {
-					TorrentToggleButtons {
-						FlowRow(
-							horizontalArrangement = Arrangement.spacedBy(Tokens.Space.spaceXs),
-							verticalArrangement = Arrangement.spacedBy(Tokens.Space.spaceXs),
-							modifier = Modifier
-								.scrollToStartOnFocus(listState, scope)
-								.focusRestorer()
-								.focusGroup(),
-						) {
-							tagOptions.entries.forEachIndexed { index, (group, values) ->
-								if (index > 0) Spacer(Modifier.width(12.dp))
-								values.forEach { value ->
-									val isSelected = selected[group] == value
-									TorrentToggleButton(
-										text = value,
-										selected = isSelected,
-										onClick = {
-											selected = if (isSelected) selected - group else selected + (group to value)
-										},
-									)
-								}
-							}
-						}
-					}
+					TagFilters(
+						options = tagOptions,
+						selection = selection,
+						torrents = item.torrentList,
+						onToggle = { group, value -> selection = selection.toggle(group, value) },
+					)
 				}
 			}
 		}
@@ -281,11 +250,6 @@ private fun TorrentItemDetails(
 					.padding(horizontal = 48.dp, vertical = Tokens.Space.space2xs)
 					.then(
 						when (index) {
-							// Without filters above it, the first version is what brings the header back.
-							0 if tagOptions.isEmpty() -> Modifier
-								.scrollToStartOnFocus(listState, scope)
-								.focusRequester(firstVersionFocus)
-
 							0 -> Modifier.focusRequester(firstVersionFocus)
 							COLLAPSED_VERSIONS -> Modifier.focusRequester(expandedVersionFocus)
 							else -> Modifier
@@ -336,6 +300,77 @@ private fun TorrentItemDetails(
 							download = null,
 							onClick = { onCredit(credit) },
 						)
+					}
+				}
+			}
+		}
+	}
+}
+
+private val TagGroup.label
+	get() = when (this) {
+		TagGroup.SEASON -> R.string.torrents_filter_season
+		TagGroup.RESOLUTION -> R.string.torrents_filter_resolution
+		TagGroup.SOURCE -> R.string.torrents_filter_source
+		TagGroup.HDR -> R.string.torrents_filter_hdr
+		TagGroup.CODEC -> R.string.torrents_filter_codec
+	}
+
+private val FilterLabelWidth = 120.dp
+
+/**
+ * The tag filters on a panel, one row per group with its name on the left. Each tag shows how many versions picking
+ * it would leave, given the other selected tags.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagFilters(
+	options: Map<TagGroup, List<String>>,
+	selection: TagSelection,
+	torrents: List<TorrentDto>,
+	onToggle: (TagGroup, String) -> Unit,
+) {
+	TorrentToggleButtons {
+		Column(
+			verticalArrangement = Arrangement.spacedBy(Tokens.Space.spaceSm),
+			modifier = Modifier
+				.fillMaxWidth()
+				.background(JellyfinTheme.colorScheme.surface.copy(alpha = 0.6f), LocalShapes.current.large)
+				.padding(horizontal = 12.dp, vertical = 10.dp)
+				.focusRestorer()
+				.focusGroup(),
+		) {
+			options.forEach { (group, values) ->
+				Row {
+					// As tall as a button, so the name lines up with the first line of tags.
+					Box(
+						contentAlignment = Alignment.CenterStart,
+						modifier = Modifier
+							.width(FilterLabelWidth)
+							.height(40.dp),
+					) {
+						Text(
+							text = stringResource(group.label).uppercase(),
+							fontSize = 13.sp,
+							fontWeight = FontWeight.W600,
+							color = JellyfinTheme.colorScheme.listCaption,
+							maxLines = 1,
+							overflow = TextOverflow.Ellipsis,
+						)
+					}
+					FlowRow(
+						horizontalArrangement = Arrangement.spacedBy(Tokens.Space.spaceXs),
+						verticalArrangement = Arrangement.spacedBy(Tokens.Space.spaceXs),
+						modifier = Modifier.weight(1f),
+					) {
+						values.forEach { value ->
+							TorrentToggleButton(
+								text = value,
+								selected = selection.isSelected(group, value),
+								count = selection.count(torrents, group, value),
+								onClick = { onToggle(group, value) },
+							)
+						}
 					}
 				}
 			}
@@ -429,7 +464,7 @@ private fun TorrentRow(
 ) {
 	val interactionSource = remember { MutableInteractionSource() }
 	val focused by interactionSource.collectIsFocusedAsState()
-	val tags = listOfNotNull(torrent.episode, torrent.parsed.resolution, torrent.parsed.source, torrent.parsed.hdr, torrent.parsed.codec)
+	val tags = (listOfNotNull(torrent.episode, torrent.parsed.resolution, torrent.parsed.source) + torrent.parsed.hdrTags + listOfNotNull(torrent.parsed.codec))
 		.filter { it.isNotBlank() }
 	val action = when {
 		pending -> R.string.torrents_adding

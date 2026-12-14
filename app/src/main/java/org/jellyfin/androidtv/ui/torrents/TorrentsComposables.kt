@@ -2,12 +2,15 @@ package org.jellyfin.androidtv.ui.torrents
 
 import android.widget.ImageView
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -34,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,12 +50,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -65,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.jellyfin.androidtv.R
@@ -86,7 +99,6 @@ import org.jellyfin.androidtv.ui.composable.item.ItemCard
 import org.jellyfin.androidtv.ui.composable.item.ItemPreview
 import org.jellyfin.androidtv.ui.settings.composable.SettingsDialog
 import org.jellyfin.design.Tokens
-import java.util.Locale
 
 private val PosterHeight = 150.dp
 private const val POSTER_ASPECT_RATIO = 2f / 3f
@@ -338,11 +350,51 @@ fun PersonCard(person: PersonDto, onClick: () -> Unit, modifier: Modifier = Modi
 }
 
 /**
- * Scrolls [state] back to its start when something in this element gets focus. Headers can't be focused, so without this
- * they would stay scrolled away when moving back up to the first thing that can.
+ * Scrolls only as far as needed to show the focused element with [margin] around it. On TV, Compose otherwise pins the
+ * focused element 30% from the top, so the page moves on every press, even between elements that are already in view.
  */
-fun Modifier.scrollToStartOnFocus(state: LazyListState, scope: CoroutineScope) = onFocusChanged {
-	if (it.hasFocus) scope.launch { state.animateScrollToItem(0) }
+private class KeepInViewSpec(private val margin: Float) : BringIntoViewSpec {
+	override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+		// An element taller than the page lines up with its top.
+		if (size >= containerSize) return offset
+		val space = margin.coerceAtMost((containerSize - size) / 2)
+		val before = offset - space
+		val after = offset + size - (containerSize - space)
+		return when {
+			before < 0 -> before
+			after > 0 -> after
+			else -> 0f
+		}
+	}
+}
+
+/**
+ * The scrolling column of a title or person page. Its header can't be focused, so pressing up on the topmost element
+ * that can scrolls back to the start to show the header again. Focus moves only scroll as far as needed.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun TorrentPageColumn(
+	state: LazyListState,
+	scope: CoroutineScope,
+	modifier: Modifier = Modifier,
+	content: LazyListScope.() -> Unit,
+) {
+	val focusManager = LocalFocusManager.current
+	val margin = with(LocalDensity.current) { 72.dp.toPx() }
+	val spec = remember(margin) { KeepInViewSpec(margin) }
+	CompositionLocalProvider(LocalBringIntoViewSpec provides spec) {
+		LazyColumn(
+			state = state,
+			contentPadding = PaddingValues(bottom = 27.dp),
+			modifier = modifier.onPreviewKeyEvent { event ->
+				if (event.type != KeyEventType.KeyDown || event.key != Key.DirectionUp) return@onPreviewKeyEvent false
+				if (!focusManager.moveFocus(FocusDirection.Up)) scope.launch { state.animateScrollToItem(0) }
+				true
+			},
+			content = content,
+		)
+	}
 }
 
 private val FactsColumnWidth = 122.dp
@@ -499,26 +551,48 @@ fun TorrentToggleButtons(content: @Composable () -> Unit) {
 	)
 }
 
+/**
+ * A filter button. Selected buttons are filled with the accent color, which stays visible on any backdrop.
+ * With a [count], the number of results it would show sits after the text, and a check mark takes its place once
+ * selected, so the indicator shows while focused too and the button keeps its width. A button that would show
+ * nothing is dimmed.
+ */
 @Composable
 fun TorrentToggleButton(
 	text: String,
 	selected: Boolean,
 	onClick: () -> Unit,
 	modifier: Modifier = Modifier,
+	count: Int? = null,
 ) {
 	Button(
 		onClick = onClick,
-		modifier = modifier,
+		modifier = modifier.alpha(if (count == 0 && !selected) 0.45f else 1f),
 		colors = if (selected) {
 			ButtonDefaults.colors(
-				containerColor = JellyfinTheme.colorScheme.buttonActive,
-				contentColor = JellyfinTheme.colorScheme.onButtonActive,
+				containerColor = Tokens.Color.colorCyan700,
+				contentColor = Color.White,
 			)
 		} else {
 			ButtonDefaults.colors()
 		},
+		contentPadding = if (count == null) ButtonDefaults.ContentPadding else PaddingValues(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
 	) {
 		Text(text)
+		if (count != null) {
+			Box(
+				contentAlignment = Alignment.Center,
+				modifier = Modifier
+					.padding(start = 8.dp)
+					.widthIn(min = 22.dp),
+			) {
+				if (selected) {
+					Icon(ImageVector.vectorResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(16.dp))
+				} else {
+					Text(count.toString(), fontSize = 13.sp, modifier = Modifier.alpha(0.7f))
+				}
+			}
+		}
 	}
 }
 

@@ -5,9 +5,7 @@ import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -24,7 +22,6 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.Fragment
 import androidx.fragment.compose.content
@@ -123,9 +120,9 @@ private fun PersonDetails(
 	val listState = rememberLazyListState()
 	val scope = rememberCoroutineScope()
 
-	LazyColumn(
+	TorrentPageColumn(
 		state = listState,
-		contentPadding = PaddingValues(bottom = 27.dp),
+		scope = scope,
 		modifier = Modifier
 			.fillMaxSize()
 			.focusRequester(firstFocus)
@@ -144,13 +141,9 @@ private fun PersonDetails(
 			}
 		}
 
-		sections.forEachIndexed { index, (department, credits) ->
+		sections.forEach { (department, credits) ->
 			item(key = department.name) {
-				TorrentCardRow(
-					title = "${stringResource(department.label)} (${credits.size})",
-					// The first row brings the header back into view.
-					modifier = if (index == 0) Modifier.scrollToStartOnFocus(listState, scope) else Modifier,
-				) {
+				TorrentCardRow(title = "${stringResource(department.label)} (${credits.size})") {
 					items(credits, key = { it.info.mediaType + it.info.id }) { credit ->
 						CreditCard(
 							credit = credit,
