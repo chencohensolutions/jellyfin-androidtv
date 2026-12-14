@@ -35,6 +35,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,6 +55,7 @@ private val CardShape = RoundedCornerShape(6.dp)
 @Composable
 fun TorrentMovieCard(
 	movie: TorrentMovieDto,
+	download: DownloadDto?,
 	onClick: () -> Unit,
 	modifier: Modifier = Modifier,
 ) {
@@ -111,7 +114,7 @@ fun TorrentMovieCard(
 				)
 			}
 
-			movie.primaryDownload?.let { download ->
+			download?.let { download ->
 				Box(
 					modifier = Modifier
 						.align(Alignment.BottomCenter)
@@ -175,20 +178,24 @@ fun TorrentProgressBar(progress: Float, modifier: Modifier = Modifier) {
 	}
 }
 
-/** Form for the torrent-server address and API key. */
+/** Settings for the qBittorrent Web UI and the optional TMDB key. */
 @Composable
-fun TorrentServerForm(
+fun TorrentSettingsForm(
 	initialUrl: String,
-	initialApiKey: String,
-	onSave: (url: String, apiKey: String) -> Unit,
+	initialUsername: String,
+	initialPassword: String,
+	initialTmdbKey: String,
+	onSave: (url: String, username: String, password: String, tmdbKey: String) -> Unit,
 	modifier: Modifier = Modifier,
 ) {
 	var url by rememberSaveable { mutableStateOf(initialUrl) }
-	var apiKey by rememberSaveable { mutableStateOf(initialApiKey) }
+	var username by rememberSaveable { mutableStateOf(initialUsername) }
+	var password by rememberSaveable { mutableStateOf(initialPassword) }
+	var tmdbKey by rememberSaveable { mutableStateOf(initialTmdbKey) }
 
 	Column(
-		verticalArrangement = Arrangement.spacedBy(12.dp),
-		modifier = modifier.width(520.dp),
+		verticalArrangement = Arrangement.spacedBy(10.dp),
+		modifier = modifier.width(560.dp),
 	) {
 		Text(stringResource(R.string.torrents_server_title), fontSize = 20.sp)
 		Text(
@@ -200,16 +207,27 @@ fun TorrentServerForm(
 			label = stringResource(R.string.torrents_server_url),
 			value = url,
 			onValueChange = { url = it },
-			placeholder = "http://192.168.1.10:8787",
+			placeholder = "http://192.168.1.10:9092",
 			keyboardType = KeyboardType.Uri,
 		)
 		TorrentTextInput(
-			label = stringResource(R.string.torrents_server_api_key),
-			value = apiKey,
-			onValueChange = { apiKey = it },
-			keyboardType = KeyboardType.Password,
+			label = stringResource(R.string.torrents_qbit_username),
+			value = username,
+			onValueChange = { username = it },
 		)
-		Button(onClick = { onSave(url, apiKey) }) {
+		TorrentTextInput(
+			label = stringResource(R.string.torrents_qbit_password),
+			value = password,
+			onValueChange = { password = it },
+			keyboardType = KeyboardType.Password,
+			hidden = true,
+		)
+		TorrentTextInput(
+			label = stringResource(R.string.torrents_tmdb_key),
+			value = tmdbKey,
+			onValueChange = { tmdbKey = it },
+		)
+		Button(onClick = { onSave(url, username, password, tmdbKey) }) {
 			Text(stringResource(R.string.lbl_save))
 		}
 	}
@@ -222,6 +240,7 @@ private fun TorrentTextInput(
 	onValueChange: (String) -> Unit,
 	placeholder: String = "",
 	keyboardType: KeyboardType = KeyboardType.Text,
+	hidden: Boolean = false,
 ) {
 	val interactionSource = remember { MutableInteractionSource() }
 	val focused by interactionSource.collectIsFocusedAsState()
@@ -237,6 +256,7 @@ private fun TorrentTextInput(
 				interactionSource = interactionSource,
 				textStyle = LocalTextStyle.current,
 				cursorBrush = SolidColor(borderColor),
+				visualTransformation = if (hidden) PasswordVisualTransformation() else VisualTransformation.None,
 				keyboardOptions = KeyboardOptions.Default.copy(
 					keyboardType = keyboardType,
 					imeAction = ImeAction.Done,

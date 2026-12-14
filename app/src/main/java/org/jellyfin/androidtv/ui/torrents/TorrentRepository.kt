@@ -1,0 +1,300 @@
+package org.jellyfin.androidtv.ui.torrents
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import org.jellyfin.sdk.api.client.ApiClient
+import org.jellyfin.sdk.api.client.extensions.libraryApi
+import org.jellyfin.sdk.api.client.extensions.libraryStructureApi
+import timber.log.Timber
+import java.security.MessageDigest
+import java.util.Locale
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Everything the Torrents screens need, done on the TV:
+ * searching through qBittorrent's search plugins, grouping results into one item per
+ * movie or show, TMDB details, adding downloads into Jellyfin's library folders, and
+ * asking Jellyfin to scan so titles show up while they download.
+ */
+class TorrentRepository(
+	private val qbit: QbitClient,
+	private val tmdb: TmdbClient,
+	private val api: ApiClient,
+) {
+	private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+	/** Every item seen in searches this session, by key, so the item page can find it. */
+	private val _items = MutableStateFlow<Map<String, TorrentMovieDto>>(emptyMap())
+	val items: StateFlow<Map<String, TorrentMovieDto>> = _items.asStateFlow()
+
+	/** Keys of the last search's items, in display order. */
+	private val _lastSearch = MutableStateFlow<Pair<String, List<String>>?>(null)
+	val lastSearch: StateFlow<Pair<String, List<String>>?> = _lastSearch.asStateFlow()
+
+	val isConfigured get() = qbit.isConfigured
+
+	// Search
+
+	/**
+	 * Runs a qBittorrent search and groups the results. [onUpdate] gets the grouped items
+	 * every time new results arrive, so the screen fills in while plugins are still searching.
+	 */
+	suspend fun search(query: String, onUpdate: (List<TorrentMovieDto>) -> Unit): List<TorrentMovieDto> = coroutineScope {
+		val id = qbit.startSearch(query)
+		val torrents = linkedMapOf<String, TorrentDto>()
+		var offset = 0
+		try {
+			val deadline = System.currentTimeMillis() + SEARCH_TIMEOUT.inWholeMilliseconds
+			while (true) {
+				val running = qbit.isSearchRunning(id)
+				val batch = qbit.searchResults(id, offset)
+				offset += batch.size
+				if (batch.isNotEmpty()) {
+					addResults(batch, torrents)
+					val items = groupAndStore(torrents.values.toList())
+					_lastSearch.value = query to items.map { it.key }
+					onUpdate(items)
+				}
+				if (!running || System.currentTimeMillis() > deadline) break
+				delay(SEARCH_POLL)
+			}
+		} finally {
+			withContext(NonCancellable) { qbit.stopAndDeleteSearch(id) }
+		}
+		val items = groupAndStore(torrents.values.toList())
+		_lastSearch.value = query to items.map { it.key }
+		items
+	}
+
+	private suspend fun addResults(batch: List<QbitSearchResult>, into: MutableMap<String, TorrentDto>) {
+		val parsed = batch.filter { it.fileUrl.isNotBlank() }.map { it to ReleaseParser.parse(it.fileName) }
+		// Look up each distinct title once, a few at a time.
+		val semaphore = Semaphore(TMDB_PARALLELISM)
+		val keys = parsed.map { (_, info) -> Triple(info.type ?: TorrentMovieDto.TYPE_MOVIE, info.title, info.year) }.distinct()
+		val matches = coroutineScope {
+			keys.map { key -> async { key to semaphore.withPermit { tmdb.find(key.first, key.second, key.third) } } }.awaitAll()
+		}.toMap()
+		for ((result, info) in parsed) {
+			val type = info.type ?: TorrentMovieDto.TYPE_MOVIE
+			val match = matches[Triple(type, info.title, info.year)]
+			val id = torrentId(result.fileUrl)
+			into[id] = TorrentDto(
+				id = id,
+				name = result.fileName,
+				link = result.fileUrl,
+				size = result.fileSize,
+				seeds = result.nbSeeders,
+				leechers = result.nbLeechers,
+				engine = result.engineName?.takeIf { it.isNotBlank() } ?: result.siteUrl.removePrefix("https://").removePrefix("http://"),
+				parsed = info.copy(type = type),
+				episode = ReleaseParser.episodeLabel(info),
+				movieKey = itemKey(type, info, match),
+			).also { torrent -> if (match != null) matchesByKey[torrent.movieKey] = match }
+		}
+	}
+
+	/** TMDB match per item key (only matched items have one). */
+	private val matchesByKey = java.util.concurrent.ConcurrentHashMap<String, TmdbInfo>()
+
+	private fun groupAndStore(torrents: List<TorrentDto>): List<TorrentMovieDto> {
+		val items = torrents.groupBy { it.movieKey }.map { (key, list) ->
+			val first = list.first()
+			val match = matchesByKey[key]
+			val existing = _items.value[key]
+			TorrentMovieDto(
+				key = key,
+				type = first.parsed.type ?: TorrentMovieDto.TYPE_MOVIE,
+				title = match?.title ?: first.parsed.title,
+				year = match?.year ?: first.parsed.year,
+				tmdb = match,
+				details = existing?.details,
+				torrents = list.sortedWith(compareBy<TorrentDto>({ it.episode.orEmpty() }).thenByDescending { it.seeds }),
+				maxSeeds = list.maxOf { it.seeds },
+			)
+		}.sortedByDescending { it.maxSeeds }
+		_items.update { current -> current + items.associateBy { it.key } }
+		return items
+	}
+
+	/** Item with full TMDB details (fetched once). */
+	suspend fun itemWithDetails(key: String): TorrentMovieDto? {
+		val item = _items.value[key] ?: return null
+		if (item.details != null || item.tmdb == null) return item
+		val details = tmdb.details(item.type, item.tmdb.id) ?: return item
+		val updated = item.copy(details = details)
+		_items.update { it + (key to updated) }
+		return updated
+	}
+
+	// Downloads
+
+	private var libraryPaths: Pair<String?, String?>? = null
+	private var categoryReady = false
+
+	/** Jellyfin's Movies and Shows library folders, read once (needs an admin user). */
+	private suspend fun libraryPaths(): Pair<String?, String?> {
+		libraryPaths?.let { return it }
+		val folders = runCatching { api.libraryStructureApi.getVirtualFolders().content }
+			.onFailure { Timber.w(it, "Could not read Jellyfin library folders") }
+			.getOrNull().orEmpty()
+		fun firstLocation(type: String) = folders
+			.firstOrNull { it.collectionType?.toString()?.lowercase(Locale.ROOT)?.replace("_", "") == type }
+			?.locations?.firstOrNull()
+		val paths = (firstLocation("movies") ?: DEFAULT_MOVIES_PATH) to (firstLocation("tvshows") ?: DEFAULT_SHOWS_PATH)
+		libraryPaths = paths
+		return paths
+	}
+
+	suspend fun startDownload(item: TorrentMovieDto, torrent: TorrentDto) {
+		if (!categoryReady) {
+			qbit.ensureCategory(CATEGORY)
+			categoryReady = true
+		}
+		val (movies, shows) = libraryPaths()
+		val base = if (item.isTv) shows else movies
+		val savePath = base?.let {
+			JellyfinNaming.savePath(it, item.type, item.displayTitle, item.year, item.tmdb?.id ?: 0, torrent.parsed.season)
+		}
+		qbit.addTorrent(
+			link = torrent.link,
+			savePath = savePath,
+			category = CATEGORY,
+			tags = listOf(TAG_PREFIX + torrent.id, if (item.isTv) TAG_TV else TAG_MOVIE),
+		)
+		_downloads.value = fetchDownloads()
+	}
+
+	suspend fun cancelDownload(download: DownloadDto) {
+		qbit.deleteTorrent(download.hash, deleteFiles = true)
+		_downloads.value = fetchDownloads()
+	}
+
+	private val _downloads = MutableStateFlow<List<DownloadDto>>(emptyList())
+
+	/**
+	 * Downloads added by this app, with live progress. Polls qBittorrent while anything collects
+	 * it, and asks Jellyfin to scan when a download reaches [EARLY_SCAN_PROGRESS] and when it finishes.
+	 */
+	val downloads: StateFlow<List<DownloadDto>> = flow {
+		while (true) {
+			val list = fetchDownloads()
+			_downloads.value = list
+			emit(list)
+			scanIfNeeded(list)
+			delay(if (list.any { it.isActive }) ACTIVE_POLL else IDLE_POLL)
+		}
+	}.stateIn(scope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+	/** Latest download list without starting a poll. */
+	val latestDownloads: StateFlow<List<DownloadDto>> = _downloads.asStateFlow()
+
+	private suspend fun fetchDownloads(): List<DownloadDto> {
+		if (!qbit.isConfigured) return emptyList()
+		return try {
+			qbit.torrents(CATEGORY).mapNotNull(::toDownload)
+		} catch (err: CancellationException) {
+			throw err
+		} catch (err: java.io.IOException) {
+			Timber.w(err, "Could not read qBittorrent downloads")
+			_downloads.value
+		}
+	}
+
+	private fun toDownload(info: QbitTorrentInfo): DownloadDto? {
+		val tags = info.tagList
+		val torrentId = tags.firstOrNull { it.startsWith(TAG_PREFIX) }?.removePrefix(TAG_PREFIX) ?: return null
+		val folder = JellyfinNaming.parseItemFolder(info.savePath)
+		val state = when {
+			info.isComplete -> DownloadDto.STATE_COMPLETED
+			info.state == "error" || info.state == "missingFiles" -> DownloadDto.STATE_ERROR
+			info.state == "pausedDL" || info.state == "stoppedDL" -> DownloadDto.STATE_PAUSED
+			info.state in setOf("metaDL", "queuedDL", "checkingDL", "allocating", "checkingResumeData") -> DownloadDto.STATE_QUEUED
+			else -> DownloadDto.STATE_DOWNLOADING
+		}
+		return DownloadDto(
+			torrentId = torrentId,
+			hash = info.hash,
+			name = info.name,
+			state = state,
+			progress = if (info.isComplete) 1.0 else info.progress,
+			dlSpeed = info.dlspeed,
+			etaSeconds = info.eta,
+			size = info.size,
+			error = if (state == DownloadDto.STATE_ERROR) "qBittorrent: ${info.state}" else null,
+			type = if (TAG_TV in tags) TorrentMovieDto.TYPE_TV else TorrentMovieDto.TYPE_MOVIE,
+			title = folder?.title,
+			year = folder?.year ?: 0,
+			tmdbId = folder?.tmdbId ?: 0,
+		)
+	}
+
+	private val earlyScanned = mutableSetOf<String>()
+	private val completeScanned = mutableSetOf<String>()
+
+	private suspend fun scanIfNeeded(list: List<DownloadDto>) {
+		var scan = false
+		for (d in list) {
+			if (d.isActive && d.progress >= EARLY_SCAN_PROGRESS && earlyScanned.add(d.hash)) scan = true
+			// Only downloads we watched finishing; avoids a scan for old completed torrents on app start.
+			if (d.isCompleted && d.hash in earlyScanned && completeScanned.add(d.hash)) scan = true
+		}
+		if (scan) {
+			runCatching { api.libraryApi.refreshLibrary() }
+				.onFailure { Timber.w(it, "Jellyfin library scan failed (needs an admin user)") }
+		}
+	}
+
+	/** Active download for a TorrentDto shown on the item page. */
+	fun downloadFor(torrentId: String, list: List<DownloadDto>) = list.firstOrNull { it.torrentId == torrentId }
+
+	companion object {
+		const val CATEGORY = "jellyfin-tv"
+		private const val TAG_PREFIX = "ts-"
+		private const val TAG_TV = "jf-tv"
+		private const val TAG_MOVIE = "jf-movie"
+		private const val DEFAULT_MOVIES_PATH = "E:/media/movies"
+		private const val DEFAULT_SHOWS_PATH = "E:/media/series"
+		private const val TMDB_PARALLELISM = 6
+		private const val EARLY_SCAN_PROGRESS = 0.02
+		private const val STOP_TIMEOUT_MS = 10_000L
+		private val SEARCH_POLL = 1.5.seconds
+		private val SEARCH_TIMEOUT = 60.seconds
+		private val ACTIVE_POLL = 3.seconds
+		private val IDLE_POLL = 30.seconds
+		private val BTIH_REGEX = Regex("(?i)xt=urn:btih:([a-z0-9]+)")
+
+		/** Info-hash for magnet links, otherwise a short hash of the link. */
+		fun torrentId(link: String): String {
+			BTIH_REGEX.find(link)?.let { return it.groupValues[1].lowercase(Locale.ROOT) }
+			val digest = MessageDigest.getInstance("SHA-1").digest(link.toByteArray())
+			return "u" + digest.joinToString("") { "%02x".format(it) }.take(HASH_ID_LENGTH)
+		}
+
+		private const val HASH_ID_LENGTH = 20
+		private val NON_ALNUM = Regex("[^\\p{L}\\p{Nd}]+")
+
+		/** One key per movie/show: TMDB id when matched, else normalized title (+ year for movies). */
+		fun itemKey(type: String, info: ParsedInfo, match: TmdbInfo?): String {
+			if (match != null) return "tmdb-$type-${match.id}"
+			val title = info.title.lowercase(Locale.ROOT).replace(NON_ALNUM, "-").trim('-')
+			return if (type == TorrentMovieDto.TYPE_TV) "t-tv-$title" else "t-movie-$title-${info.year}"
+		}
+	}
+}

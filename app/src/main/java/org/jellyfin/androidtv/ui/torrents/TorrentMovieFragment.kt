@@ -76,22 +76,13 @@ class TorrentMovieFragment : Fragment() {
 		viewModel.showDetail(requireArguments().getString(EXTRA_KEY).orEmpty())
 	}
 
-	override fun onResume() {
-		super.onResume()
-		viewModel.startPolling()
-	}
-
-	override fun onPause() {
-		viewModel.stopPolling()
-		super.onPause()
-	}
-
 	override fun onCreateView(
 		inflater: LayoutInflater,
 		container: ViewGroup?,
 		savedInstanceState: Bundle?,
 	) = content {
 		val state by viewModel.state.collectAsState()
+		val downloads by viewModel.downloads.collectAsState()
 		val item = state.detail
 
 		Column(modifier = Modifier.fillMaxSize()) {
@@ -100,13 +91,14 @@ class TorrentMovieFragment : Fragment() {
 			when {
 				item != null -> TorrentItemDetails(
 					item = item,
+					downloads = downloads,
 					pendingDownloads = state.pendingDownloads,
 					error = state.error,
-					onDownload = viewModel::download,
+					onDownload = { torrent -> viewModel.download(item, torrent) },
 					onCancel = viewModel::cancelDownload,
 				)
 
-				state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+				state.detailLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
 					CircularProgressIndicator()
 				}
 
@@ -133,10 +125,11 @@ private fun TorrentDto.tag(group: TagGroup): String? = when (group) {
 @Composable
 private fun TorrentItemDetails(
 	item: TorrentMovieDto,
+	downloads: List<DownloadDto>,
 	pendingDownloads: Set<String>,
 	error: String?,
-	onDownload: (torrentId: String) -> Unit,
-	onCancel: (torrentId: String) -> Unit,
+	onDownload: (TorrentDto) -> Unit,
+	onCancel: (DownloadDto) -> Unit,
 ) {
 	val details = item.details
 	val firstFocus = remember { FocusRequester() }
@@ -255,12 +248,13 @@ private fun TorrentItemDetails(
 				}
 
 				itemsIndexed(torrents, key = { _, t -> t.id }) { index, torrent ->
+					val download = downloads.firstOrNull { it.torrentId == torrent.id }
 					TorrentRow(
 						torrent = torrent,
-						download = item.downloadFor(torrent.id),
+						download = download,
 						pending = torrent.id in pendingDownloads,
-						onDownload = { onDownload(torrent.id) },
-						onCancel = { onCancel(torrent.id) },
+						onDownload = { onDownload(torrent) },
+						onCancel = { download?.let(onCancel) },
 						modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
 					)
 				}

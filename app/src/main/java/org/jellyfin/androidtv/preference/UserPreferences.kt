@@ -109,14 +109,24 @@ class UserPreferences(context: Context) : SharedPreferenceStore(
 
 		/* Torrents */
 		/**
-		 * Address of the movie-scraper torrent-server, e.g. http://192.168.1.10:8787
+		 * qBittorrent Web UI address, e.g. http://192.168.1.10:9092
 		 */
-		var torrentServerUrl = stringPreference("torrent_server_url", "")
+		var qbittorrentUrl = stringPreference("qbittorrent_url", "")
 
 		/**
-		 * API key for the torrent-server (empty when the server has none)
+		 * qBittorrent Web UI username
 		 */
-		var torrentServerApiKey = stringPreference("torrent_server_api_key", "")
+		var qbittorrentUsername = stringPreference("qbittorrent_username", "")
+
+		/**
+		 * qBittorrent Web UI password
+		 */
+		var qbittorrentPassword = stringPreference("qbittorrent_password", "")
+
+		/**
+		 * TMDB API key (v3 key or v4 read access token) for posters and details
+		 */
+		var tmdbApiKey = stringPreference("tmdb_api_key", "")
 
 		/**
 		 * Change refresh rate to match media when device supports it

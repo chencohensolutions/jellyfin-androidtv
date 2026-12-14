@@ -3,36 +3,26 @@ package org.jellyfin.androidtv.ui.torrents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import kotlin.math.abs
-import kotlin.time.Duration.Companion.seconds
 
 /**
- * Active torrent-server downloads, polled while any library card is on screen, so
+ * Active qBittorrent downloads started from the Torrents screen, polled while a library card is on screen, so
  * Jellyfin library items that are still downloading can show a progress bar.
  */
 class TorrentDownloadsRepository(
-	private val api: TorrentServerApi,
+	repository: TorrentRepository,
 ) {
-	private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+	private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-	val activeDownloads: StateFlow<List<DownloadDto>> = flow {
-		while (true) {
-			val active = if (api.isConfigured) {
-				runCatching { api.downloads() }.getOrNull().orEmpty().filter { it.isActive }
-			} else {
-				emptyList()
-			}
-			emit(active)
-			delay(if (active.isEmpty()) IDLE_POLL else ACTIVE_POLL)
-		}
-	}.stateIn(scope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+	val activeDownloads: StateFlow<List<DownloadDto>> = repository.downloads
+		.map { list -> list.filter { it.isActive } }
+		.stateIn(scope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
 	/** Finds the active download for a Jellyfin movie, series, season or episode. */
 	fun findFor(item: BaseItemDto, downloads: List<DownloadDto>): DownloadDto? {
@@ -54,8 +44,6 @@ class TorrentDownloadsRepository(
 	}
 
 	private companion object {
-		val ACTIVE_POLL = 5.seconds
-		val IDLE_POLL = 60.seconds
 		const val STOP_TIMEOUT_MS = 10_000L
 
 		private val nonAlnum = Regex("[^\\p{L}\\p{Nd}]+")

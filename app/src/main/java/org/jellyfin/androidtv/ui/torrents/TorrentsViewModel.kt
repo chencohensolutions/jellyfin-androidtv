@@ -4,37 +4,32 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.jellyfin.androidtv.preference.UserPreferences
-import kotlin.time.Duration.Companion.seconds
+import java.io.IOException
 
 enum class TorrentTypeFilter { ALL, MOVIES, SHOWS }
 
 data class TorrentsUiState(
 	val configured: Boolean = false,
-	val loading: Boolean = true,
-	/** Items from saved searches. */
-	val movies: List<TorrentMovieDto> = emptyList(),
-	/** Results of the last typed search, or null when not searching. */
-	val searchResults: List<TorrentMovieDto>? = null,
+	/** Results of the current or last search. */
+	val results: List<TorrentMovieDto> = emptyList(),
 	val searchQuery: String = "",
 	val searching: Boolean = false,
 	val typeFilter: TorrentTypeFilter = TorrentTypeFilter.ALL,
 	/** The item shown on the details screen. */
 	val detail: TorrentMovieDto? = null,
+	val detailLoading: Boolean = false,
 	val error: String? = null,
 	/** Torrent ids with a download request in flight. */
 	val pendingDownloads: Set<String> = emptySet(),
 ) {
-	/** What the grid shows: search results when searching, else saved results, filtered by type. */
 	val visibleItems: List<TorrentMovieDto>
-		get() = (searchResults ?: movies).filter {
+		get() = results.filter {
 			when (typeFilter) {
 				TorrentTypeFilter.ALL -> true
 				TorrentTypeFilter.MOVIES -> !it.isTv
@@ -43,99 +38,51 @@ data class TorrentsUiState(
 		}
 }
 
-/**
- * Backs the Torrents grid and the item details screen. While a screen is visible it
- * calls [startPolling], which refreshes every few seconds so download progress moves.
- * On the details screen call [showDetail] first; polling then refreshes just that item.
- */
+/** Backs the Torrents search grid and the item details screen. */
 class TorrentsViewModel(
-	private val api: TorrentServerApi,
+	private val repository: TorrentRepository,
 	private val userPreferences: UserPreferences,
 ) : ViewModel() {
-	private val _state = MutableStateFlow(TorrentsUiState(configured = api.isConfigured))
+	private val _state = MutableStateFlow(initialState())
 	val state: StateFlow<TorrentsUiState> = _state.asStateFlow()
 
-	private var pollJob: Job? = null
+	/** Live download progress (polled while collected). */
+	val downloads: StateFlow<List<DownloadDto>> = repository.downloads
+
 	private var searchJob: Job? = null
-	private var detailKey: String? = null
 
-	val serverUrl get() = userPreferences[UserPreferences.torrentServerUrl]
-	val serverApiKey get() = userPreferences[UserPreferences.torrentServerApiKey]
+	val qbitUrl get() = userPreferences[UserPreferences.qbittorrentUrl]
+	val qbitUsername get() = userPreferences[UserPreferences.qbittorrentUsername]
+	val qbitPassword get() = userPreferences[UserPreferences.qbittorrentPassword]
+	val tmdbApiKey get() = userPreferences[UserPreferences.tmdbApiKey]
 
-	fun showDetail(key: String) {
-		detailKey = key
-	}
-
-	fun startPolling() {
-		if (pollJob?.isActive == true) return
-		pollJob = viewModelScope.launch {
-			while (isActive) {
-				refresh()
-				delay(if (anyActiveDownload()) FAST_POLL else SLOW_POLL)
-			}
-		}
-	}
-
-	fun stopPolling() {
-		pollJob?.cancel()
-		pollJob = null
-	}
-
-	private fun anyActiveDownload(): Boolean {
-		val s = _state.value
-		val items = listOfNotNull(s.detail) + s.movies + s.searchResults.orEmpty()
-		return items.any { item -> item.downloadList.any { it.isActive } }
-	}
-
-	suspend fun refresh() {
-		if (!api.isConfigured) {
-			_state.update { it.copy(configured = false, loading = false) }
-			return
-		}
-		try {
-			val key = detailKey
-			if (key != null) {
-				val item = api.movie(key)
-				_state.update { it.copy(configured = true, loading = false, detail = item, error = null) }
-			} else {
-				val movies = api.movies()
-				_state.update { it.copy(configured = true, loading = false, movies = movies, error = null) }
-			}
-		} catch (err: CancellationException) {
-			throw err
-		} catch (err: Exception) {
-			_state.update { it.copy(configured = true, loading = false, error = err.message ?: err.toString()) }
-		}
+	private fun initialState(): TorrentsUiState {
+		// Show the last search again when coming back to the screen.
+		val last = repository.lastSearch.value
+		val items = repository.items.value
+		return TorrentsUiState(
+			configured = repository.isConfigured,
+			searchQuery = last?.first.orEmpty(),
+			results = last?.second?.mapNotNull { items[it] }.orEmpty(),
+		)
 	}
 
 	fun setTypeFilter(filter: TorrentTypeFilter) {
 		_state.update { it.copy(typeFilter = filter) }
 	}
 
-	/** Runs a one-off search on the server and waits for its results. */
 	fun search(query: String) {
 		val text = query.trim()
+		if (text.isEmpty()) return
 		searchJob?.cancel()
-		if (text.isEmpty()) {
-			clearSearch()
-			return
-		}
-		_state.update { it.copy(searchQuery = text, searching = true, error = null) }
+		_state.update { it.copy(searchQuery = text, searching = true, results = emptyList(), error = null) }
 		searchJob = viewModelScope.launch {
 			try {
-				var job = api.startSearch(text)
-				while (job.isRunning) {
-					delay(SEARCH_POLL)
-					job = api.searchJob(job.id)
-				}
-				if (job.isError) {
-					_state.update { it.copy(searching = false, error = job.error ?: "Search failed") }
-				} else {
-					_state.update { it.copy(searching = false, searchResults = job.items.orEmpty()) }
-				}
+				val results = repository.search(text) { partial -> _state.update { it.copy(results = partial) } }
+				_state.update { it.copy(searching = false, results = results) }
 			} catch (err: CancellationException) {
 				throw err
-			} catch (err: Exception) {
+			} catch (err: IOException) {
 				_state.update { it.copy(searching = false, error = err.message ?: err.toString()) }
 			}
 		}
@@ -143,54 +90,54 @@ class TorrentsViewModel(
 
 	fun clearSearch() {
 		searchJob?.cancel()
-		_state.update { it.copy(searchQuery = "", searching = false, searchResults = null) }
+		_state.update { it.copy(searchQuery = "", searching = false, results = emptyList()) }
 	}
 
-	fun saveServer(url: String, apiKey: String) {
-		userPreferences[UserPreferences.torrentServerUrl] = TorrentServerApi.normalizeUrl(url)
-		userPreferences[UserPreferences.torrentServerApiKey] = apiKey.trim()
-		_state.update { it.copy(configured = api.isConfigured, loading = true, error = null, movies = emptyList()) }
-		viewModelScope.launch { refresh() }
+	fun showDetail(key: String) {
+		_state.update { it.copy(detail = repository.items.value[key], detailLoading = true) }
+		viewModelScope.launch {
+			val item = repository.itemWithDetails(key)
+			_state.update { it.copy(detail = item ?: it.detail, detailLoading = false) }
+		}
 	}
 
-	fun download(torrentId: String) {
-		if (torrentId in _state.value.pendingDownloads) return
-		_state.update { it.copy(pendingDownloads = it.pendingDownloads + torrentId) }
+	fun saveSettings(url: String, username: String, password: String, tmdbKey: String) {
+		userPreferences[UserPreferences.qbittorrentUrl] = QbitClient.normalizeUrl(url)
+		userPreferences[UserPreferences.qbittorrentUsername] = username.trim()
+		userPreferences[UserPreferences.qbittorrentPassword] = password
+		userPreferences[UserPreferences.tmdbApiKey] = tmdbKey.trim()
+		_state.update { it.copy(configured = repository.isConfigured, error = null) }
+	}
+
+	fun download(item: TorrentMovieDto, torrent: TorrentDto) {
+		if (torrent.id in _state.value.pendingDownloads) return
+		_state.update { it.copy(pendingDownloads = it.pendingDownloads + torrent.id) }
 		viewModelScope.launch {
 			try {
-				api.startDownload(torrentId)
-				refresh()
+				repository.startDownload(item, torrent)
 			} catch (err: CancellationException) {
 				throw err
-			} catch (err: Exception) {
+			} catch (err: IOException) {
 				_state.update { it.copy(error = err.message ?: err.toString()) }
 			} finally {
-				_state.update { it.copy(pendingDownloads = it.pendingDownloads - torrentId) }
+				_state.update { it.copy(pendingDownloads = it.pendingDownloads - torrent.id) }
 			}
 		}
 	}
 
-	fun cancelDownload(torrentId: String) {
+	fun cancelDownload(download: DownloadDto) {
 		viewModelScope.launch {
 			try {
-				api.cancelDownload(torrentId, deleteFiles = true)
-				refresh()
+				repository.cancelDownload(download)
 			} catch (err: CancellationException) {
 				throw err
-			} catch (err: Exception) {
+			} catch (err: IOException) {
 				_state.update { it.copy(error = err.message ?: err.toString()) }
 			}
 		}
 	}
 
 	override fun onCleared() {
-		stopPolling()
 		searchJob?.cancel()
-	}
-
-	private companion object {
-		val FAST_POLL = 3.seconds
-		val SLOW_POLL = 30.seconds
-		val SEARCH_POLL = 2.seconds
 	}
 }
