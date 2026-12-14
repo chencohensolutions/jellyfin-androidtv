@@ -58,6 +58,7 @@ class QbitClient(
 		explicitNulls = false
 	}
 	private val loginMutex = Mutex()
+	/** Session cookie as "name=value"; qBittorrent 5 names it QBT_SID_<port> instead of SID. */
 	private var sid: String? = null
 	private var sidForUrl: String? = null
 
@@ -175,7 +176,7 @@ class QbitClient(
 			// qBittorrent's CSRF protection compares Referer/Origin with its own address.
 			connection.setRequestProperty("Referer", baseUrl)
 			connection.setRequestProperty("Origin", baseUrl)
-			if (sidCookie != null) connection.setRequestProperty("Cookie", "SID=$sidCookie")
+			if (sidCookie != null) connection.setRequestProperty("Cookie", sidCookie)
 			if (get) {
 				connection.requestMethod = "GET"
 			} else {
@@ -188,7 +189,7 @@ class QbitClient(
 			val stream = if (code in 200..299) connection.inputStream else connection.errorStream
 			val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
 			val cookie = connection.headerFields["Set-Cookie"].orEmpty()
-				.firstNotNullOfOrNull { header -> SID_REGEX.find(header)?.groupValues?.get(1) }
+				.firstNotNullOfOrNull { header -> SID_REGEX.find(header)?.value?.trim() }
 			Triple(code, body, cookie)
 		} finally {
 			connection.disconnect()
@@ -206,7 +207,8 @@ class QbitClient(
 
 	companion object {
 		private const val TIMEOUT_MS = 15_000
-		private val SID_REGEX = Regex("SID=([^;]+)")
+		// Matches "SID=..." and qBittorrent 5's "QBT_SID_9092=..."; the whole name=value pair is sent back.
+		private val SID_REGEX = Regex("^\\s*[^=;\\s]*SID[^=;\\s]*=[^;]+")
 
 		private fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
 
