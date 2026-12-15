@@ -99,6 +99,22 @@ class BackgroundService(
 		loadBackgrounds(setOf(splashscreenUrl))
 	}
 
+	/**
+	 * Use the image at [url] as background, for artwork that isn't hosted on the Jellyfin server.
+	 */
+	fun setBackgroundUrl(url: String?) {
+		val backdropBehavior = userPreferences[UserPreferences.backdropBehavior]
+
+		// Check if url is set and backgrounds are enabled
+		if (url == null || backdropBehavior == BackdropBehavior.DISABLED)
+			return clearBackgrounds()
+
+		// Enable blur for backdrops
+		_blurBackground.value = backdropBehavior == BackdropBehavior.BACKDROP_WITH_BLUR
+
+		loadBackgrounds(setOf(url))
+	}
+
 	private fun loadBackgrounds(backdropUrls: Set<String>) {
 		if (backdropUrls.isEmpty()) return clearBackgrounds()
 

@@ -7,3 +7,5 @@ local.properties
 .kotlin/
 build/
 captures/
+.cxx/
+playback/media3/exoplayer/.cxx/

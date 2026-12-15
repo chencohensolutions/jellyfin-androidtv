@@ -132,6 +132,7 @@ fun createDeviceProfile(
 	// HEVC
 	val supportsHevcDolbyVision = mediaTest.supportsHevcDolbyVision()
 	val supportsHevcDolbyVisionEL = mediaTest.supportsHevcDolbyVisionEL()
+	val supportsHevcDolbyVisionProfile8 = mediaTest.supportsHevcDolbyVisionProfile8()
 	val supportsHevcHDR10 = mediaTest.supportsHevcHDR10()
 	val supportsHevcHDR10Plus = mediaTest.supportsHevcHDR10Plus()
 
@@ -447,7 +448,7 @@ fun createDeviceProfile(
 	val unsupportedRangeTypesHevc = buildSet {
 		add(VideoRangeType.DOVI_INVALID)
 
-		if (!supportsHevcDolbyVisionEL) {
+		if (!supportsHevcDolbyVisionEL && !supportsHevcDolbyVisionProfile8) {
 			if (
 				!KnownDefects.unreportedDoviProfile7Support ||
 				!supportsHevcDolbyVision ||
@@ -536,8 +537,8 @@ fun createDeviceProfile(
 	subtitleProfile(Codec.Subtitle.DVBSUB, embedded = true, encode = true)
 	subtitleProfile(Codec.Subtitle.DVDSUB, embedded = true, encode = true)
 	subtitleProfile(Codec.Subtitle.IDX, embedded = true, encode = true)
-	subtitleProfile(Codec.Subtitle.PGS, embedded = pgsDirectPlay, encode = true)
-	subtitleProfile(Codec.Subtitle.PGSSUB, embedded = pgsDirectPlay, encode = true)
+	subtitleProfile(Codec.Subtitle.PGS, embedded = pgsDirectPlay, external = pgsDirectPlay, encode = true)
+	subtitleProfile(Codec.Subtitle.PGSSUB, embedded = pgsDirectPlay, external = pgsDirectPlay, encode = true)
 
 	// ASS/SSA is supported via libass extension
 	subtitleProfile(Codec.Subtitle.ASS, encode = true, embedded = assDirectPlay, external = assDirectPlay)

@@ -3,12 +3,15 @@ package org.jellyfin.androidtv.ui.playback;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.media.audiofx.DynamicsProcessing;
 import android.media.audiofx.DynamicsProcessing.Limiter;
 import android.media.audiofx.Equalizer;
 import android.net.Uri;
 import android.os.Handler;
+import android.os.Build;
 import android.util.TypedValue;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -41,6 +44,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.exoplayer.util.EventLogger;
 import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.extractor.ExtractorsFactory;
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory;
 import androidx.media3.extractor.ts.TsExtractor;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.CaptionStyleCompat;
@@ -51,6 +55,8 @@ import org.jellyfin.androidtv.data.compat.StreamInfo;
 import org.jellyfin.androidtv.preference.UserPreferences;
 import org.jellyfin.androidtv.preference.constant.BufferLength;
 import org.jellyfin.androidtv.preference.constant.ZoomMode;
+import org.jellyfin.playback.media3.exoplayer.DoviCompat;
+import org.jellyfin.playback.media3.exoplayer.DoviMediaSourceFactory;
 import org.jellyfin.sdk.api.client.ApiClient;
 import org.jellyfin.sdk.model.api.MediaStream;
 import org.jellyfin.sdk.model.api.MediaStreamType;
@@ -61,6 +67,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import io.github.peerless2012.ass.media.AssHandler;
 import io.github.peerless2012.ass.media.AssHandlerConfig;
@@ -83,6 +91,8 @@ public class VideoManager {
     public ExoPlayer mExoPlayer;
     private PlayerView mExoPlayerView;
     private Handler mHandler = new Handler();
+    private View mGuiOverlay;
+    private View mSubtitleView;
 
     private long mMetaDuration = -1;
     private long lastExoPlayerPosition = -1;
@@ -92,6 +102,7 @@ public class VideoManager {
 
     private final UserPreferences userPreferences = KoinJavaComponent.get(UserPreferences.class);
     private final HttpDataSource.Factory exoPlayerHttpDataSourceFactory = KoinJavaComponent.get(HttpDataSource.Factory.class);
+    private final ExecutorService subtitlePreparationExecutor = Executors.newSingleThreadExecutor();
 
     public VideoManager(@NonNull Activity activity, @NonNull View view, @NonNull PlaybackOverlayFragmentHelper helper) {
         mActivity = activity;
@@ -118,6 +129,8 @@ public class VideoManager {
         }
 
         mExoPlayerView = view.findViewById(R.id.exoPlayerView);
+        mGuiOverlay = view.findViewById(R.id.gui_overlay);
+        mSubtitleView = mExoPlayerView.getSubtitleView();
         mExoPlayerView.setPlayer(mExoPlayer);
         int strokeColor = userPreferences.get(UserPreferences.Companion.getSubtitleTextStrokeColor()).intValue();
         int textWeight = userPreferences.get(UserPreferences.Companion.getSubtitlesTextWeight());
@@ -193,6 +206,7 @@ public class VideoManager {
             @Override
             public void onTracksChanged(Tracks tracks) {
                 Timber.d("Tracks changed");
+                applyHdrGuiBrightness(tracks);
             }
         });
     }
@@ -218,6 +232,7 @@ public class VideoManager {
      */
     private ExoPlayer.Builder configureExoplayerBuilder(Context context, AssHandler assHandler) {
         ExoPlayer.Builder exoPlayerBuilder = new ExoPlayer.Builder(context);
+        exoPlayerBuilder.setStuckBufferingDetectionTimeoutMs(30_000);
         DefaultRenderersFactory defaultRendererFactory = new DefaultRenderersFactory(context);
         defaultRendererFactory.setEnableDecoderFallback(true);
         defaultRendererFactory.setExtensionRendererMode(determineExoPlayerExtensionRendererMode());
@@ -240,13 +255,14 @@ public class VideoManager {
         if (assHandler != null) {
             AssSubtitleParserFactory assSubtitleParserFactory = new AssSubtitleParserFactory(assHandler);
             ExtractorsFactory assExtractorsFactory = AssPlayerKt.withAssMkvSupport(extractorsFactory, assSubtitleParserFactory, assHandler);
-            DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(dataSourceFactory, assExtractorsFactory);
+            DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(dataSourceFactory, DoviCompat.wrap(assExtractorsFactory));
             mediaSourceFactory.setSubtitleParserFactory(assSubtitleParserFactory);
-            exoPlayerBuilder.setMediaSourceFactory(mediaSourceFactory);
+            exoPlayerBuilder.setMediaSourceFactory(new DoviMediaSourceFactory(mediaSourceFactory, DoviCompat.createHlsMediaSourceFactory(dataSourceFactory), dataSourceFactory, assSubtitleParserFactory));
             exoPlayerBuilder.setRenderersFactory(new AssRenderersFactory(assHandler, defaultRendererFactory));
         } else {
             exoPlayerBuilder.setRenderersFactory(defaultRendererFactory);
-            exoPlayerBuilder.setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory));
+            DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(dataSourceFactory, DoviCompat.wrap(extractorsFactory));
+            exoPlayerBuilder.setMediaSourceFactory(new DoviMediaSourceFactory(mediaSourceFactory, DoviCompat.createHlsMediaSourceFactory(dataSourceFactory), dataSourceFactory, new DefaultSubtitleParserFactory()));
         }
 
         BufferLength bufferLength = userPreferences.get(UserPreferences.Companion.getBufferLength());
@@ -381,8 +397,8 @@ public class VideoManager {
 
     private int getSubtitleSelectionFlags(MediaStream mediaStream) {
         int flags = 0;
-        if (mediaStream.isDefault()) flags &= C.SELECTION_FLAG_DEFAULT;
-        if (mediaStream.isForced()) flags &= C.SELECTION_FLAG_FORCED;
+        if (mediaStream.isDefault()) flags |= C.SELECTION_FLAG_DEFAULT;
+        if (mediaStream.isForced()) flags |= C.SELECTION_FLAG_FORCED;
         return flags;
     }
 
@@ -395,12 +411,14 @@ public class VideoManager {
         Timber.i("Video path set to: %s", path);
 
         try {
-            // Add external subtitles
+            Integer selectedSubtitleIndex = streamInfo.getMediaSource().getDefaultSubtitleStreamIndex();
             List<MediaItem.SubtitleConfiguration> subtitleConfigurations = new ArrayList<>();
+            boolean preloadExternalSubtitles = userPreferences.get(UserPreferences.Companion.getPreloadExternalSubtitles());
             for (MediaStream mediaStream : streamInfo.getMediaSource().getMediaStreams()) {
                 if (mediaStream.getType() != MediaStreamType.SUBTITLE) continue;
 
-                if (mediaStream.getDeliveryMethod() == SubtitleDeliveryMethod.EXTERNAL) {
+                if (mediaStream.getDeliveryMethod() == SubtitleDeliveryMethod.EXTERNAL &&
+                        (preloadExternalSubtitles || selectedSubtitleIndex != null && selectedSubtitleIndex.equals(mediaStream.getIndex()))) {
                     Uri subtitleUri = Uri.parse(api.createUrl(mediaStream.getDeliveryUrl(), Collections.emptyMap(), Collections.emptyMap(), true));
                     MediaItem.SubtitleConfiguration subtitleConfiguration = new MediaItem.SubtitleConfiguration.Builder(subtitleUri)
                             .setId("JF_EXTERNAL:" + String.valueOf(mediaStream.getIndex()))
@@ -421,9 +439,42 @@ public class VideoManager {
 
             mExoPlayer.setMediaItem(mediaItem);
             mExoPlayer.prepare();
+            if (preloadExternalSubtitles) {
+                prepareEmbeddedSubtitles(api, streamInfo);
+            }
         } catch (IllegalStateException e) {
             Timber.e(e, "Unable to set video path.  Probably backing out.");
         }
+    }
+
+    private void prepareEmbeddedSubtitles(ApiClient api, StreamInfo streamInfo) {
+        MediaStream stream = streamInfo.getMediaSource().getMediaStreams().stream()
+                .filter(mediaStream -> mediaStream.getType() == MediaStreamType.SUBTITLE)
+                .filter(mediaStream -> mediaStream.getDeliveryMethod() == SubtitleDeliveryMethod.EXTERNAL)
+                .filter(mediaStream -> !mediaStream.isExternal())
+                .filter(mediaStream -> mediaStream.getDeliveryUrl() != null)
+                .findFirst()
+                .orElse(null);
+        if (stream == null) {
+            return;
+        }
+
+        String subtitleUrl = api.createUrl(stream.getDeliveryUrl(), Collections.emptyMap(), Collections.emptyMap(), true);
+        subtitlePreparationExecutor.execute(() -> {
+            HttpDataSource dataSource = exoPlayerHttpDataSourceFactory.createDataSource();
+            try {
+                dataSource.open(new androidx.media3.datasource.DataSpec(Uri.parse(subtitleUrl)));
+                Timber.i("Prepared embedded subtitle cache using stream %s", stream.getIndex());
+            } catch (Exception e) {
+                Timber.d(e, "Unable to prepare embedded subtitle cache");
+            } finally {
+                try {
+                    dataSource.close();
+                } catch (Exception e) {
+                    Timber.d(e, "Unable to close subtitle preparation request");
+                }
+            }
+        });
     }
 
     private int offsetStreamIndex(int index, boolean adjustByAdding, @Nullable List<org.jellyfin.sdk.model.api.MediaStream> allStreams) {
@@ -602,8 +653,71 @@ public class VideoManager {
 
     public void destroy() {
         mPlaybackControllerNotifiable = null;
+        resetHdrGuiBrightness();
         stopPlayback();
+        subtitlePreparationExecutor.shutdownNow();
         releasePlayer();
+    }
+
+    private void applyHdrGuiBrightness(@NonNull Tracks tracks) {
+        boolean hdr = false;
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_VIDEO) {
+                continue;
+            }
+
+            TrackGroup trackGroup = group.getMediaTrackGroup();
+            for (int index = 0; index < trackGroup.length; index++) {
+                if (group.isTrackSelected(index) && VideoManagerHelperKt.isHdrVideo(trackGroup.getFormat(index))) {
+                    hdr = true;
+                    break;
+                }
+            }
+            if (hdr) {
+                break;
+            }
+        }
+
+        float brightnessFactor = VideoManagerHelperKt.calculateHdrGuiBrightnessFactor(
+                hdr,
+                userPreferences.get(UserPreferences.Companion.getHdrGuiBrightness())
+        );
+        if (brightnessFactor == 1f) {
+            resetHdrGuiBrightness();
+            return;
+        }
+
+        ColorMatrixColorFilter filter = new ColorMatrixColorFilter(
+                VideoManagerHelperKt.createHdrGuiColorMatrix(brightnessFactor)
+        );
+        applyHdrGuiFilter(mGuiOverlay, filter);
+        applyHdrGuiFilter(mSubtitleView, filter);
+    }
+
+    private void applyHdrGuiFilter(@NonNull View view, @NonNull ColorMatrixColorFilter filter) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            view.setRenderEffect(android.graphics.RenderEffect.createColorFilterEffect(filter));
+        } else {
+            Paint paint = new Paint();
+            paint.setColorFilter(filter);
+            view.setLayerType(View.LAYER_TYPE_HARDWARE, paint);
+        }
+    }
+
+    private void resetHdrGuiBrightness() {
+        resetHdrGuiFilter(mGuiOverlay);
+        resetHdrGuiFilter(mSubtitleView);
+    }
+
+    private void resetHdrGuiFilter(@Nullable View view) {
+        if (view == null) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            view.setRenderEffect(null);
+        } else {
+            view.setLayerType(View.LAYER_TYPE_NONE, null);
+        }
     }
 
     private void releasePlayer() {

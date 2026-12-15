@@ -136,6 +136,30 @@ fun SettingsPlaybackAdvancedScreen() {
 		}
 
 		item {
+			var directStreamSelectedAudio by rememberPreference(userPreferences, UserPreferences.directStreamSelectedAudio)
+
+			ListButton(
+				headingContent = { Text(stringResource(R.string.direct_stream_selected_audio)) },
+				captionContent = { Text(stringResource(R.string.direct_stream_selected_audio_description)) },
+				trailingContent = { Checkbox(checked = directStreamSelectedAudio) },
+				onClick = { directStreamSelectedAudio = !directStreamSelectedAudio },
+				modifier = Modifier.focusKey("direct_stream_selected_audio")
+			)
+		}
+
+		item {
+			var preloadExternalSubtitles by rememberPreference(userPreferences, UserPreferences.preloadExternalSubtitles)
+
+			ListButton(
+				headingContent = { Text(stringResource(R.string.preload_external_subtitles)) },
+				captionContent = { Text(stringResource(R.string.preload_external_subtitles_description)) },
+				trailingContent = { Checkbox(checked = preloadExternalSubtitles) },
+				onClick = { preloadExternalSubtitles = !preloadExternalSubtitles },
+				modifier = Modifier.focusKey("preload_external_subtitles")
+			)
+		}
+
+		item {
 			var refreshRateSwitchingBehavior by rememberPreference(userPreferences, UserPreferences.refreshRateSwitchingBehavior)
 
 			ListButton(
@@ -216,6 +240,35 @@ fun SettingsPlaybackAdvancedScreen() {
 				onClick = { pgsDirectPlay = !pgsDirectPlay },
 				modifier = Modifier.focusKey("pgs_direct_play")
 			)
+		}
+
+		item {
+			var hdrGuiBrightness by rememberPreference(userPreferences, UserPreferences.hdrGuiBrightness)
+			val interactionSource = remember { MutableInteractionSource() }
+
+			ListControl(
+				headingContent = { Text(stringResource(R.string.hdr_gui_brightness)) },
+				captionContent = { Text(stringResource(R.string.hdr_gui_brightness_description)) },
+				interactionSource = interactionSource,
+				modifier = Modifier.focusKey("hdr_gui_brightness")
+			) {
+				Row(verticalAlignment = Alignment.CenterVertically) {
+					RangeControl(
+						modifier = Modifier.height(4.dp).weight(1f),
+						interactionSource = interactionSource,
+						min = 10f,
+						max = 100f,
+						stepForward = 10f,
+						value = hdrGuiBrightness.coerceIn(10, 100).toFloat(),
+						onValueChange = { hdrGuiBrightness = it.roundToInt().coerceIn(10, 100) }
+					)
+
+					Spacer(Modifier.width(Tokens.Space.spaceSm))
+					Box(modifier = Modifier.sizeIn(minWidth = 48.dp), contentAlignment = Alignment.CenterEnd) {
+						Text("${hdrGuiBrightness.coerceIn(10, 100)}%")
+					}
+				}
+			}
 		}
 
 		item {

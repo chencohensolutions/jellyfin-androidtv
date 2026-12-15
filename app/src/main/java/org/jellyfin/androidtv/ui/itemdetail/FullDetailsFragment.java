@@ -60,6 +60,7 @@ import org.jellyfin.androidtv.ui.itemhandling.ItemRowAdapter;
 import org.jellyfin.androidtv.ui.livetv.TvManager;
 import org.jellyfin.androidtv.ui.navigation.Destinations;
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository;
+import org.jellyfin.androidtv.ui.torrents.TorrentsLauncherKt;
 import org.jellyfin.androidtv.ui.playback.MediaManager;
 import org.jellyfin.androidtv.ui.playback.PlaybackLauncher;
 import org.jellyfin.androidtv.ui.presentation.CardPresenter;
@@ -1056,6 +1057,15 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
             });
             mDetailsOverviewRow.addAction(del);
 
+        }
+
+        if (TorrentsLauncherKt.canOpenInTorrents(this, mBaseItem)) {
+            mDetailsOverviewRow.addAction(TextUnderButton.create(requireContext(), R.drawable.ic_search, buttonSize, 0, getString(R.string.torrents_find_versions), new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    TorrentsLauncherKt.openInTorrents(FullDetailsFragment.this, mBaseItem);
+                }
+            }));
         }
 
         //Now, create a more button to show if needed

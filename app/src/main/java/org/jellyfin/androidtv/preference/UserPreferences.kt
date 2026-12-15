@@ -17,6 +17,7 @@ import org.jellyfin.androidtv.preference.constant.WatchedIndicatorBehavior
 import org.jellyfin.androidtv.preference.constant.ZoomMode
 import org.jellyfin.androidtv.ui.playback.segment.MediaSegmentAction
 import org.jellyfin.androidtv.ui.playback.segment.toMediaSegmentActionsString
+import org.jellyfin.androidtv.ui.torrents.TorrentQuality
 import org.jellyfin.preference.booleanPreference
 import org.jellyfin.preference.enumPreference
 import org.jellyfin.preference.floatPreference
@@ -53,6 +54,17 @@ class UserPreferences(context: Context) : SharedPreferenceStore(
 		 * Maximum bitrate in megabit for playback.
 		 */
 		var maxBitrate = stringPreference("pref_max_bitrate", "100")
+
+		/**
+		 * Request Jellyfin direct streaming instead of the original container so
+		 * the server can send only the selected audio track.
+		 */
+		var directStreamSelectedAudio = booleanPreference("direct_stream_selected_audio", false)
+
+		/**
+		 * Attach all compatible external subtitles before HLS playback starts.
+		 */
+		var preloadExternalSubtitles = booleanPreference("preload_external_subtitles", false)
 
 		/**
 		 * Auto-play next item
@@ -96,6 +108,37 @@ class UserPreferences(context: Context) : SharedPreferenceStore(
 		 */
 		var externalPlayerComponentName = stringPreference("external_player_component", "")
 
+		/* Torrents */
+		/**
+		 * qBittorrent Web UI address, e.g. http://192.168.1.10:9092
+		 */
+		var qbittorrentUrl = stringPreference("qbittorrent_url", "")
+
+		/**
+		 * Which resolutions a torrent search looks for
+		 */
+		var torrentQuality = enumPreference("torrent_quality", TorrentQuality.HD)
+
+		/**
+		 * qBittorrent Web UI username
+		 */
+		var qbittorrentUsername = stringPreference("qbittorrent_username", "")
+
+		/**
+		 * qBittorrent Web UI password
+		 */
+		var qbittorrentPassword = stringPreference("qbittorrent_password", "")
+
+		/**
+		 * Folder on the qBittorrent machine for unfinished downloads; empty for "incomplete" next to the movies library
+		 */
+		var torrentIncompletePath = stringPreference("torrent_incomplete_path", "")
+
+		/**
+		 * TMDB API key (v3 key or v4 read access token) for posters and details
+		 */
+		var tmdbApiKey = stringPreference("tmdb_api_key", "")
+
 		/**
 		 * Change refresh rate to match media when device supports it
 		 */
@@ -105,6 +148,11 @@ class UserPreferences(context: Context) : SharedPreferenceStore(
 		 * Whether ExoPlayer should prefer FFmpeg renderers to core ones.
 		 */
 		var preferExoPlayerFfmpeg = booleanPreference("exoplayer_prefer_ffmpeg", defaultValue = false)
+
+		/**
+		 * GUI and subtitle brightness during HDR playback, as a percentage.
+		 */
+		var hdrGuiBrightness = intPreference("hdr_gui_brightness", 100)
 
 		/**
 		 * User defined AVC level override. AUTO uses device-reported capabilities.
