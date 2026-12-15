@@ -28,7 +28,7 @@
     <string name="lbl_status">%1$s / %2$s</string>
     <string name="lbl_genres">Genres</string>
     <string name="lbl_search">Search</string>
-    <string name="lbl_torrents">Torrents</string>
+    <string name="lbl_torrents">Store</string>
     <plurals name="torrents_seeds">
         <item quantity="one">%1$d seed</item>
         <item quantity="other">%1$d seeds</item>
@@ -89,7 +89,7 @@
     <string name="torrents_row_new_shows">New TV shows</string>
     <string name="torrents_row_downloads">Downloads</string>
     <string name="torrents_incomplete_folder">Folder for unfinished downloads (on the qBittorrent computer)</string>
-    <string name="torrents_find_versions">Torrents</string>
+    <string name="torrents_find_versions">Store</string>
     <string name="torrents_title_not_found">Couldn\'t find this title on TMDB.</string>
     <string name="torrents_open_in_library">Open in library</string>
     <string name="torrents_setup">Add your qBittorrent Web UI address to search and download torrents from here.</string>

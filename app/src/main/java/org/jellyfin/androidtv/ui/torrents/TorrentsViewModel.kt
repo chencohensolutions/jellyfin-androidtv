@@ -204,7 +204,9 @@ class TorrentsViewModel(
 		if (personId == 0) return
 		viewModelScope.launch {
 			val person = repository.person(personId) ?: return@launch
-			val credits = person.directing.filterNot { it.info.id == item.tmdb?.id && it.info.mediaType == item.type }
+			val others = person.directing.filterNot { it.info.id == item.tmdb?.id && it.info.mediaType == item.type }
+			// Short films crowd out the director's features.
+			val credits = repository.withoutShortFilms(others)
 			_state.update { it.copy(directorCredits = credits) }
 		}
 	}
