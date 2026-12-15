@@ -73,6 +73,25 @@
         <item quantity="one">Show %1$d version</item>
         <item quantity="other">Show all %1$d versions</item>
     </plurals>
+    <string name="torrents_tag_season">Season</string>
+    <string name="torrents_tag_resolution">Resolution</string>
+    <string name="torrents_tag_source">Source</string>
+    <string name="torrents_tag_hdr">HDR</string>
+    <string name="torrents_tag_codec">Codec</string>
+    <string name="torrents_download_streaming">Download and start streaming</string>
+    <string name="torrents_open">Open</string>
+    <string name="torrents_stop">Stop</string>
+    <string name="torrents_resume">Resume</string>
+    <string name="torrents_paused">Paused</string>
+    <string name="torrents_delete_keep_files">Delete, keep files</string>
+    <string name="torrents_delete_with_files">Delete with files</string>
+    <string name="torrents_row_popular_year">Popular in %1$d</string>
+    <string name="torrents_row_new_shows">New TV shows</string>
+    <string name="torrents_row_downloads">Downloads</string>
+    <string name="torrents_incomplete_folder">Folder for unfinished downloads (on the qBittorrent computer)</string>
+    <string name="torrents_find_versions">Torrents</string>
+    <string name="torrents_title_not_found">Couldn\'t find this title on TMDB.</string>
+    <string name="torrents_open_in_library">Open in library</string>
     <string name="torrents_setup">Add your qBittorrent Web UI address to search and download torrents from here.</string>
     <string name="torrents_empty">Search for a movie or TV show to see torrents from your qBittorrent search plugins.</string>
     <string name="torrents_error">Error: %1$s</string>

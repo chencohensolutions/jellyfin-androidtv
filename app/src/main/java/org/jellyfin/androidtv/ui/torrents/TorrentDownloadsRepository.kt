@@ -12,7 +12,7 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 import kotlin.math.abs
 
 /**
- * Active qBittorrent downloads started from the Torrents screen, polled while a library card is on screen, so
+ * Active qBittorrent downloads, polled while a library card is on screen, so
  * Jellyfin library items that are still downloading can show a progress bar.
  */
 class TorrentDownloadsRepository(

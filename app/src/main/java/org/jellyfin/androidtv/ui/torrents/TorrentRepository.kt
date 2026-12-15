@@ -98,8 +98,13 @@ class TorrentRepository(
 	/** Trending and newly released titles from TMDB, without torrents yet. Cached for a few hours. */
 	suspend fun discoverRows(): List<DiscoverRow> = coroutineScope {
 		discoverCache?.takeIf { System.currentTimeMillis() - it.first < DISCOVER_CACHE.inWholeMilliseconds }?.let { return@coroutineScope it.second }
+		val thisYear = java.time.LocalDate.now().year
+		val rowYears = mapOf(DiscoverRowType.POPULAR_THIS_YEAR to thisYear, DiscoverRowType.POPULAR_LAST_YEAR to thisYear - 1)
 		val lists = listOf(
 			DiscoverRowType.NEW_DIGITAL to async { runCatching { tmdb.newDigitalMovies() } },
+			DiscoverRowType.POPULAR_THIS_YEAR to async { runCatching { tmdb.popularMovies(thisYear) } },
+			DiscoverRowType.POPULAR_LAST_YEAR to async { runCatching { tmdb.popularMovies(thisYear - 1) } },
+			DiscoverRowType.NEW_SHOWS to async { runCatching { tmdb.newShows() } },
 			DiscoverRowType.TRENDING_MOVIES to async { runCatching { tmdb.trending(TorrentMovieDto.TYPE_MOVIE) } },
 			DiscoverRowType.TRENDING_SHOWS to async { runCatching { tmdb.trending(TorrentMovieDto.TYPE_TV) } },
 		).map { (type, job) -> type to job.await() }
@@ -112,7 +117,7 @@ class TorrentRepository(
 				matchesByKey[key] = info
 				_items.value[key] ?: TorrentMovieDto(key = key, type = mediaType, title = info.title, year = info.year, tmdb = info)
 			}
-			DiscoverRow(type, items)
+			DiscoverRow(type, items, rowYears[type] ?: 0)
 		}.filter { it.items.isNotEmpty() }
 		_items.update { current -> current + rows.flatMap { it.items }.filter { it.key !in current }.associateBy { it.key } }
 		if (rows.size == lists.size) discoverCache = System.currentTimeMillis() to rows
@@ -233,6 +238,13 @@ class TorrentRepository(
 	val library: StateFlow<Map<String, LibraryStatus>> = _library.asStateFlow()
 	private var libraryLoadedAt = 0L
 
+	/** Jellyfin item ids by the same keys as [library]. */
+	@Volatile
+	private var libraryIds: Map<String, java.util.UUID> = emptyMap()
+
+	/** The Jellyfin library item for [item], when it is in the library. */
+	fun libraryItemId(item: TorrentMovieDto): java.util.UUID? = item.tmdb?.let { libraryIds["${item.type}-${it.id}"] }
+
 	/** Reads the user's movies and shows with their TMDB ids and played state; refreshed at most every few minutes. */
 	suspend fun refreshLibrary() {
 		if (System.currentTimeMillis() - libraryLoadedAt < LIBRARY_CACHE.inWholeMilliseconds) return
@@ -251,6 +263,13 @@ class TorrentRepository(
 			Timber.w(it, "Could not read the Jellyfin library")
 			libraryLoadedAt = 0
 		}.getOrNull() ?: return
+		libraryIds = buildMap {
+			for (item in items) {
+				val tmdbId = item.providerIds?.entries?.firstOrNull { it.key.equals("Tmdb", ignoreCase = true) }?.value ?: continue
+				val type = if (item.type == BaseItemKind.SERIES) TorrentMovieDto.TYPE_TV else TorrentMovieDto.TYPE_MOVIE
+				if ("$type-$tmdbId" !in this) put("$type-$tmdbId", item.id)
+			}
+		}
 		_library.value = buildMap {
 			for (item in items) {
 				val tmdbId = item.providerIds?.entries?.firstOrNull { it.key.equals("Tmdb", ignoreCase = true) }?.value ?: continue
@@ -294,7 +313,20 @@ class TorrentRepository(
 		return paths
 	}
 
-	suspend fun startDownload(item: TorrentMovieDto, torrent: TorrentDto) {
+	/** Where unfinished downloads are kept when no folder is set: "incomplete" next to the movies library folder. */
+	suspend fun defaultIncompleteFolder(): String {
+		val movies = libraryPaths().first ?: DEFAULT_MOVIES_PATH
+		return movies.replace('\\', '/').trimEnd('/').substringBeforeLast('/') + "/" + INCOMPLETE_FOLDER
+	}
+
+	/**
+	 * Starts a download into the Jellyfin library folder for [item].
+	 *
+	 * Normally the data stays in [incompleteFolder] (or [defaultIncompleteFolder]) until it is complete, so the library
+	 * only shows finished titles. With [streaming] it downloads in playback order straight into the library, so it can
+	 * be played while it downloads.
+	 */
+	suspend fun startDownload(item: TorrentMovieDto, torrent: TorrentDto, streaming: Boolean, incompleteFolder: String) {
 		if (!categoryReady) {
 			qbit.ensureCategory(CATEGORY)
 			categoryReady = true
@@ -307,21 +339,43 @@ class TorrentRepository(
 		qbit.addTorrent(
 			link = torrent.link,
 			savePath = savePath,
+			incompletePath = if (streaming) null else incompleteFolder.trim().ifEmpty { defaultIncompleteFolder() },
 			category = CATEGORY,
 			tags = listOf(TAG_PREFIX + torrent.id, if (item.isTv) TAG_TV else TAG_MOVIE),
 		)
 		_downloads.value = fetchDownloads()
 	}
 
-	suspend fun cancelDownload(download: DownloadDto) {
-		qbit.deleteTorrent(download.hash, deleteFiles = true)
+	suspend fun setDownloadStopped(download: DownloadDto, stopped: Boolean) {
+		qbit.setStopped(download.hash, stopped)
 		_downloads.value = fetchDownloads()
+	}
+
+	/** Removes the torrent from qBittorrent; with [deleteFiles] also what it downloaded. */
+	suspend fun deleteDownload(download: DownloadDto, deleteFiles: Boolean) {
+		qbit.deleteTorrent(download.hash, deleteFiles)
+		_downloads.value = fetchDownloads()
+	}
+
+	private val titleCache = java.util.concurrent.ConcurrentHashMap<String, TmdbInfo>()
+
+	/**
+	 * TMDB info (poster, backdrop) for a title known by name, such as a download or a library item.
+	 * A known [tmdbId] is kept even when the lookup fails, so the title can still be opened.
+	 */
+	suspend fun findTitle(type: String, title: String, year: Int, tmdbId: Int = 0): TmdbInfo? {
+		val cacheKey = "$type|$tmdbId|$title|$year"
+		titleCache[cacheKey]?.let { return it }
+		val known = matchesByKey["tmdb-$type-$tmdbId"]?.takeIf { tmdbId > 0 && it.posterUrl != null }
+		val found = known ?: tmdb.find(type, title, year)?.takeIf { tmdbId == 0 || it.id == tmdbId }
+		if (found != null) titleCache[cacheKey] = found
+		return found ?: TmdbInfo(id = tmdbId, mediaType = type, title = title, year = year).takeIf { tmdbId > 0 }
 	}
 
 	private val _downloads = MutableStateFlow<List<DownloadDto>>(emptyList())
 
 	/**
-	 * Downloads added by this app, with live progress. Polls qBittorrent while anything collects
+	 * Every qBittorrent download, with live progress. Polls qBittorrent while anything collects
 	 * it, and asks Jellyfin to scan when a download reaches [EARLY_SCAN_PROGRESS] and when it finishes.
 	 */
 	val downloads: StateFlow<List<DownloadDto>> = flow {
@@ -329,6 +383,7 @@ class TorrentRepository(
 			val list = fetchDownloads()
 			_downloads.value = list
 			emit(list)
+			renameVersions()
 			scanIfNeeded(list)
 			delay(if (list.any { it.isActive }) ACTIVE_POLL else IDLE_POLL)
 		}
@@ -340,7 +395,7 @@ class TorrentRepository(
 	private suspend fun fetchDownloads(): List<DownloadDto> {
 		if (!qbit.isConfigured) return emptyList()
 		return try {
-			qbit.torrents(CATEGORY).mapNotNull(::toDownload)
+			qbit.torrents().also { lastInfos = it }.map(::toDownload)
 		} catch (err: CancellationException) {
 			throw err
 		} catch (err: java.io.IOException) {
@@ -349,10 +404,17 @@ class TorrentRepository(
 		}
 	}
 
-	private fun toDownload(info: QbitTorrentInfo): DownloadDto? {
+	/**
+	 * Every torrent in qBittorrent is listed. The ones this app added carry its tag and sit in a Jellyfin-named
+	 * folder; for the rest the title is read from the release name.
+	 */
+	private fun toDownload(info: QbitTorrentInfo): DownloadDto {
 		val tags = info.tagList
-		val torrentId = tags.firstOrNull { it.startsWith(TAG_PREFIX) }?.removePrefix(TAG_PREFIX) ?: return null
-		val folder = JellyfinNaming.parseItemFolder(info.savePath)
+		val ownId = tags.firstOrNull { it.startsWith(TAG_PREFIX) }?.removePrefix(TAG_PREFIX)
+		val external = ownId == null
+		val torrentId = ownId ?: info.hash
+		val parsed = if (external) ReleaseParser.parse(info.name) else null
+		val folder = if (external) null else JellyfinNaming.parseItemFolder(info.savePath)
 		val state = when {
 			info.isComplete -> DownloadDto.STATE_COMPLETED
 			info.state == "error" || info.state == "missingFiles" -> DownloadDto.STATE_ERROR
@@ -370,19 +432,66 @@ class TorrentRepository(
 			etaSeconds = info.eta,
 			size = info.size,
 			error = if (state == DownloadDto.STATE_ERROR) "qBittorrent: ${info.state}" else null,
-			type = if (TAG_TV in tags) TorrentMovieDto.TYPE_TV else TorrentMovieDto.TYPE_MOVIE,
-			title = folder?.title,
-			year = folder?.year ?: 0,
+			type = parsed?.type ?: if (TAG_TV in tags) TorrentMovieDto.TYPE_TV else TorrentMovieDto.TYPE_MOVIE,
+			title = folder?.title ?: parsed?.title?.takeIf { it.isNotBlank() },
+			year = folder?.year ?: parsed?.year ?: 0,
 			tmdbId = folder?.tmdbId ?: 0,
+			addedOn = info.addedOn,
+			completedOn = info.completionOn,
+			external = external,
 		)
+	}
+
+	@Volatile
+	private var lastInfos: List<QbitTorrentInfo> = emptyList()
+	private val versionNamed = mutableSetOf<String>()
+	private val versionAttempts = mutableMapOf<String, Int>()
+	private var scanAfterRename = false
+
+	/**
+	 * Gives each movie download the file name Jellyfin groups as a version: "<movie folder> - <label>.<ext>",
+	 * directly in the movie folder. Several downloads of one movie then show as one library item with a version
+	 * picker instead of duplicates. Runs as soon as qBittorrent knows the torrent's files; it renames while downloading.
+	 */
+	private suspend fun renameVersions() {
+		for (info in lastInfos) {
+			val tags = info.tagList
+			if (TAG_MOVIE !in tags || tags.none { it.startsWith(TAG_PREFIX) } || info.hash in versionNamed) continue
+			if ((versionAttempts[info.hash] ?: 0) >= RENAME_ATTEMPTS) continue
+			try {
+				// Empty until a magnet link has its metadata; try again on the next poll.
+				val video = qbit.files(info.hash).filter { JellyfinNaming.isVideo(it.name) }.maxByOrNull { it.size } ?: continue
+				val folder = JellyfinNaming.folderName(info.savePath)
+				val label = JellyfinNaming.versionLabel(ReleaseParser.parse(info.name)).ifEmpty { info.hash.take(SHORT_HASH) }
+				val newName = JellyfinNaming.versionFileName(folder, label, video.name)
+				if (newName != null) {
+					try {
+						qbit.renameFile(info.hash, video.name, newName)
+					} catch (err: QbitException) {
+						if (err.message?.contains("HTTP 409") != true) throw err
+						// Another version already has this name: tell them apart by the torrent hash.
+						val unique = JellyfinNaming.versionFileName(folder, "$label ${info.hash.take(SHORT_HASH)}", video.name) ?: newName
+						qbit.renameFile(info.hash, video.name, unique)
+					}
+					if (info.isComplete) scanAfterRename = true
+				}
+				versionNamed += info.hash
+			} catch (err: CancellationException) {
+				throw err
+			} catch (err: java.io.IOException) {
+				versionAttempts[info.hash] = (versionAttempts[info.hash] ?: 0) + 1
+				Timber.w(err, "Could not rename %s to a Jellyfin version name", info.name)
+			}
+		}
 	}
 
 	private val earlyScanned = mutableSetOf<String>()
 	private val completeScanned = mutableSetOf<String>()
 
 	private suspend fun scanIfNeeded(list: List<DownloadDto>) {
-		var scan = false
-		for (d in list) {
+		var scan = scanAfterRename
+		scanAfterRename = false
+		for (d in list.filterNot { it.external }) {
 			if (d.isActive && d.progress >= EARLY_SCAN_PROGRESS && earlyScanned.add(d.hash)) scan = true
 			// Only downloads we watched finishing; avoids a scan for old completed torrents on app start.
 			if (d.isCompleted && d.hash in earlyScanned && completeScanned.add(d.hash)) scan = true
@@ -403,6 +512,9 @@ class TorrentRepository(
 		private const val TAG_MOVIE = "jf-movie"
 		private const val DEFAULT_MOVIES_PATH = "E:/media/movies"
 		private const val DEFAULT_SHOWS_PATH = "E:/media/series"
+		private const val INCOMPLETE_FOLDER = "incomplete"
+		private const val RENAME_ATTEMPTS = 3
+		private const val SHORT_HASH = 6
 		private const val TMDB_PARALLELISM = 6
 		private const val EARLY_SCAN_PROGRESS = 0.02
 		private const val STOP_TIMEOUT_MS = 10_000L

@@ -130,6 +130,11 @@ class UserPreferences(context: Context) : SharedPreferenceStore(
 		var qbittorrentPassword = stringPreference("qbittorrent_password", "")
 
 		/**
+		 * Folder on the qBittorrent machine for unfinished downloads; empty for "incomplete" next to the movies library
+		 */
+		var torrentIncompletePath = stringPreference("torrent_incomplete_path", "")
+
+		/**
 		 * TMDB API key (v3 key or v4 read access token) for posters and details
 		 */
 		var tmdbApiKey = stringPreference("tmdb_api_key", "")

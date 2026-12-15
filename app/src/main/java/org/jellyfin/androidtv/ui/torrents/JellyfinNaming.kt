@@ -37,6 +37,31 @@ object JellyfinNaming {
 		return path
 	}
 
+	/**
+	 * Short version name from the release tags, e.g. "2160p Remux DV HDR10" or "1080p WEB-DL".
+	 * Empty when the release name says nothing about its quality.
+	 */
+	fun versionLabel(info: ParsedInfo): String =
+		sanitize(listOfNotNull(info.resolution, info.source, info.hdr).joinToString(" ")).replace(" - ", " ")
+
+	/**
+	 * File name Jellyfin groups as one version of the movie in [folder]: "<folder> - <label>.<ext>".
+	 * Null when [currentPath] already follows that pattern.
+	 */
+	fun versionFileName(folder: String, label: String, currentPath: String): String? {
+		val current = currentPath.replace('\\', '/').substringAfterLast('/')
+		if ('/' !in currentPath.replace('\\', '/') && current.startsWith("$folder - ")) return null
+		val extension = current.substringAfterLast('.', "")
+		return "$folder - $label" + if (extension.isEmpty()) "" else ".$extension"
+	}
+
+	/** Last folder of a save path. */
+	fun folderName(savePath: String): String = savePath.replace('\\', '/').trimEnd('/').substringAfterLast('/')
+
+	fun isVideo(path: String): Boolean = path.substringAfterLast('.', "").lowercase(Locale.ROOT) in videoExtensions
+
+	private val videoExtensions = setOf("mkv", "mp4", "m4v", "avi", "ts", "m2ts", "mov", "wmv", "webm")
+
 	data class ItemFolder(val title: String, val year: Int, val tmdbId: Int)
 
 	/** Reads title, year and TMDB id back from a save path made by [savePath]. */

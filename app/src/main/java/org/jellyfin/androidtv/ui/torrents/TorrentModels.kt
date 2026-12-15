@@ -73,6 +73,9 @@ data class DetailsDto(
 	val imdbId: String? = null,
 )
 
+/** A dynamic range format a release can carry; one release often has several, e.g. Dolby Vision with an HDR10 fallback. */
+enum class HdrFormat { DOLBY_VISION, HDR10_PLUS, HDR10, HLG, HDR }
+
 /** What [ReleaseParser] reads from a release name. */
 data class ParsedInfo(
 	val title: String = "",
@@ -85,6 +88,19 @@ data class ParsedInfo(
 	val codec: String? = null,
 	val hdr: String? = null,
 ) {
+	/** Every format named in [hdr], in a fixed order; empty for SDR. */
+	val hdrFormats: List<HdrFormat>
+		get() {
+			val parts = hdr?.uppercase()?.split(' ').orEmpty()
+			return listOfNotNull(
+				HdrFormat.DOLBY_VISION.takeIf { "DV" in parts },
+				HdrFormat.HDR10_PLUS.takeIf { "HDR10+" in parts },
+				HdrFormat.HDR10.takeIf { "HDR10" in parts },
+				HdrFormat.HLG.takeIf { "HLG" in parts },
+				HdrFormat.HDR.takeIf { "HDR" in parts },
+			)
+		}
+
 	/** "DV HDR", "DV", "HDR" or null for SDR; the label shown on result cards. */
 	val hdrLabel: String?
 		get() {
@@ -160,7 +176,13 @@ data class DownloadDto(
 	val title: String? = null,
 	val year: Int = 0,
 	val tmdbId: Int = 0,
+	/** Unix seconds; 0 when unknown. */
+	val addedOn: Long = 0,
+	val completedOn: Long = 0,
+	/** Added to qBittorrent outside this app. */
+	val external: Boolean = false,
 ) {
+	val isPaused get() = state == STATE_PAUSED
 	val isActive get() = state == STATE_QUEUED || state == STATE_DOWNLOADING || state == STATE_PAUSED
 	val isCompleted get() = state == STATE_COMPLETED
 
@@ -224,9 +246,10 @@ enum class TorrentQuality(private val suffixes: List<String>, private val resolu
 }
 
 /** A row on the Torrents home screen. */
-enum class DiscoverRowType { NEW_DIGITAL, TRENDING_MOVIES, TRENDING_SHOWS }
+enum class DiscoverRowType { NEW_DIGITAL, POPULAR_THIS_YEAR, POPULAR_LAST_YEAR, NEW_SHOWS, TRENDING_MOVIES, TRENDING_SHOWS }
 
-data class DiscoverRow(val type: DiscoverRowType, val items: List<TorrentMovieDto>)
+/** [year] is set for the rows about one year. */
+data class DiscoverRow(val type: DiscoverRowType, val items: List<TorrentMovieDto>, val year: Int = 0)
 
 /** Downloads of this item: by torrent, or by TMDB id (e.g. started from another search or screen). */
 fun downloadsFor(item: TorrentMovieDto, downloads: List<DownloadDto>): List<DownloadDto> {

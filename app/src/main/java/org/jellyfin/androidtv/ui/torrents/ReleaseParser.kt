@@ -9,7 +9,7 @@ object ReleaseParser {
 	private val srcRe = Regex("(?i)\\b(remux|blu-?ray|bdrip|brrip|web-?dl|webrip|web|hdtv|dvdrip|hdrip|cam|ts)\\b")
 	private val codecRe = Regex("(?i)\\b(x265|x264|h[ .]?265|h[ .]?264|hevc|avc|av1)\\b")
 	private val dvRe = Regex("(?i)\\b(dv|dovi|dolby[ .]?vision)\\b")
-	private val hdrRe = Regex("(?i)\\b(hdr10\\+|hdr10|hdr)(?=\\W|$)")
+	private val hdrRe = Regex("(?i)\\b(hdr10\\+|hdr10[ .]?plus|hdr10p|hdr10|hlg|hdr)(?=\\W|$)")
 	private val stopRe = Regex(
 		"(?i)\\b(2160p|1080p|720p|480p|4k|uhd|remux|blu-?ray|bdrip|brrip|web-?dl|webrip|hdtv|dvdrip|hdrip|x265|x264|hevc|proper|repack|extended|unrated)\\b",
 	)
@@ -76,7 +76,7 @@ object ReleaseParser {
 		val codec = codecRe.find(norm)?.value?.let(::normCodec)
 		val hdr = listOfNotNull(
 			if (dvRe.containsMatchIn(norm)) "DV" else null,
-			hdrRe.find(norm)?.value?.uppercase(Locale.ROOT),
+			hdrRe.find(norm)?.value?.let(::normHdr),
 		).joinToString(" ").ifEmpty { null }
 
 		return ParsedInfo(
@@ -105,6 +105,12 @@ object ReleaseParser {
 		"webdl", "web" -> "WEB-DL"
 		"webrip" -> "WEBRip"
 		else -> value.uppercase(Locale.ROOT)
+	}
+
+	/** "HDR10P" and "HDR10 Plus" are other spellings of HDR10+. */
+	private fun normHdr(value: String) = when (val hdr = value.uppercase(Locale.ROOT).replace(" ", "")) {
+		"HDR10P", "HDR10PLUS" -> "HDR10+"
+		else -> hdr
 	}
 
 	private fun normCodec(value: String) = when (value.lowercase(Locale.ROOT).replace(".", "").replace(" ", "")) {

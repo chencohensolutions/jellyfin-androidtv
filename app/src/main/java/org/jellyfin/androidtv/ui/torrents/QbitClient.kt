@@ -39,12 +39,20 @@ data class QbitTorrentInfo(
 	val category: String = "",
 	val tags: String = "",
 	@SerialName("completion_on") val completionOn: Long = 0,
+	@SerialName("added_on") val addedOn: Long = 0,
 ) {
 	val tagList get() = tags.split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
 	val isComplete
 		get() = progress >= 1.0 || state in setOf("uploading", "stalledUP", "pausedUP", "stoppedUP", "queuedUP", "forcedUP")
 }
+
+@Serializable
+data class QbitFile(
+	/** Path inside the torrent's save folder, with forward slashes. */
+	val name: String = "",
+	val size: Long = 0,
+)
 
 class QbitException(message: String) : IOException(message)
 
@@ -90,36 +98,68 @@ class QbitClient(
 
 	// Torrents
 
-	@Suppress("LongParameterList")
+	/**
+	 * Adds a torrent that ends up in [savePath].
+	 *
+	 * With an [incompletePath] the data is kept there until the download is complete and only then moved, so nothing
+	 * half-downloaded shows up in [savePath]. Without one it downloads straight into [savePath], in playback order
+	 * and with the first and last pieces first, so the file can be played while it downloads.
+	 */
 	suspend fun addTorrent(
 		link: String,
 		savePath: String?,
+		incompletePath: String?,
 		category: String,
 		tags: List<String>,
-		sequential: Boolean = true,
-		firstLastPiecePrio: Boolean = true,
 	) {
+		val streaming = incompletePath.isNullOrBlank()
 		val params = buildMap {
 			put("urls", link)
 			put("category", category)
 			put("tags", tags.joinToString(","))
 			// Files go straight into the Jellyfin-named folder, without the torrent's own subfolder.
 			put("contentLayout", "NoSubfolder")
-			// Download straight into the Jellyfin folder, not qBittorrent's "incomplete" folder,
-			// so Jellyfin sees the movie (with progress) while it downloads.
-			put("useDownloadPath", "false")
-			if (sequential) put("sequentialDownload", "true")
-			if (firstLastPiecePrio) put("firstLastPiecePrio", "true")
+			if (streaming) {
+				put("useDownloadPath", "false")
+				put("sequentialDownload", "true")
+				put("firstLastPiecePrio", "true")
+			} else {
+				put("useDownloadPath", "true")
+				put("downloadPath", incompletePath.orEmpty())
+			}
 			if (!savePath.isNullOrBlank()) put("savepath", savePath)
 		}
 		call("/api/v2/torrents/add", params)
 	}
 
-	suspend fun torrents(category: String): List<QbitTorrentInfo> =
-		json.decodeFromString(call("/api/v2/torrents/info", mapOf("category" to category), get = true))
+	/** Torrents in [category], or every torrent in qBittorrent without one. */
+	suspend fun torrents(category: String? = null): List<QbitTorrentInfo> {
+		val params = if (category == null) emptyMap() else mapOf("category" to category)
+		return json.decodeFromString(call("/api/v2/torrents/info", params, get = true))
+	}
 
 	suspend fun deleteTorrent(hash: String, deleteFiles: Boolean) {
 		call("/api/v2/torrents/delete", mapOf("hashes" to hash, "deleteFiles" to deleteFiles.toString()))
+	}
+
+	/** Files of a torrent; empty while a magnet link is still fetching its metadata. */
+	suspend fun files(hash: String): List<QbitFile> =
+		json.decodeFromString(call("/api/v2/torrents/files", mapOf("hash" to hash), get = true))
+
+	/** Renames (and moves, inside the save folder) one file of a torrent; works while it downloads. */
+	suspend fun renameFile(hash: String, oldPath: String, newPath: String) {
+		call("/api/v2/torrents/renameFile", mapOf("hash" to hash, "oldPath" to oldPath, "newPath" to newPath))
+	}
+
+	/** Stops or continues a torrent. qBittorrent 5 calls this stop/start, older versions pause/resume. */
+	suspend fun setStopped(hash: String, stopped: Boolean) {
+		val params = mapOf("hashes" to hash)
+		try {
+			call(if (stopped) "/api/v2/torrents/stop" else "/api/v2/torrents/start", params)
+		} catch (err: QbitException) {
+			if (err.message?.contains("HTTP 404") != true) throw err
+			call(if (stopped) "/api/v2/torrents/pause" else "/api/v2/torrents/resume", params)
+		}
 	}
 
 	/** Creates the category; an existing category (HTTP 409) is fine. */

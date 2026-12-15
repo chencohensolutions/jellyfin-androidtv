@@ -2,12 +2,16 @@ package org.jellyfin.androidtv.ui.torrents
 
 import android.widget.ImageView
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,7 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,11 +51,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -65,8 +70,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.ui.base.Badge
 import org.jellyfin.androidtv.ui.base.CircularProgressIndicator
@@ -80,6 +83,9 @@ import org.jellyfin.androidtv.ui.base.button.Button
 import org.jellyfin.androidtv.ui.base.button.ButtonDefaults
 import org.jellyfin.androidtv.ui.base.list.ListButton
 import org.jellyfin.androidtv.ui.base.list.ListSection
+import org.jellyfin.androidtv.ui.base.popover.Popover
+import org.jellyfin.androidtv.ui.base.popover.PopoverMenu
+import org.jellyfin.androidtv.ui.base.popover.PopoverMenuItem
 import org.jellyfin.androidtv.ui.browsing.composable.inforow.InfoRowColors
 import org.jellyfin.androidtv.ui.composable.AsyncImage
 import org.jellyfin.androidtv.ui.composable.item.ItemCard
@@ -338,11 +344,32 @@ fun PersonCard(person: PersonDto, onClick: () -> Unit, modifier: Modifier = Modi
 }
 
 /**
- * Scrolls [state] back to its start when something in this element gets focus. Headers can't be focused, so without this
- * they would stay scrolled away when moving back up to the first thing that can.
+ * Scrolls only as far as needed to show the focused element with [margin] around it. On TV, Compose otherwise pins the
+ * focused element 30% from the top, so the page moves on every press, even between elements that are already in view.
  */
-fun Modifier.scrollToStartOnFocus(state: LazyListState, scope: CoroutineScope) = onFocusChanged {
-	if (it.hasFocus) scope.launch { state.animateScrollToItem(0) }
+@OptIn(ExperimentalFoundationApi::class)
+private class KeepInViewSpec(private val margin: Float) : BringIntoViewSpec {
+	override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+		// An element taller than the page lines up with its top.
+		if (size >= containerSize) return offset
+		val space = margin.coerceAtMost((containerSize - size) / 2)
+		val before = offset - space
+		val after = offset + size - (containerSize - space)
+		return when {
+			before < 0 -> before
+			after > 0 -> after
+			else -> 0f
+		}
+	}
+}
+
+/** Makes the lists in [content] scroll only when the focused element would otherwise leave the screen. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun TorrentSteadyScroll(content: @Composable () -> Unit) {
+	val margin = with(LocalDensity.current) { 72.dp.toPx() }
+	val spec = remember(margin) { KeepInViewSpec(margin) }
+	CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
 }
 
 private val FactsColumnWidth = 122.dp
@@ -362,10 +389,15 @@ fun TorrentDetailsHeader(
 	infoRow: (@Composable RowScope.() -> Unit)? = null,
 	body: @Composable ColumnScope.() -> Unit,
 ) {
+	// The header takes focus so moving up always brings the top of the page back, like the summary on library item pages.
+	val interactionSource = remember { MutableInteractionSource() }
+	val focused by interactionSource.collectIsFocusedAsState()
+
 	Row(
 		horizontalArrangement = Arrangement.spacedBy(20.dp),
 		modifier = modifier
 			.fillMaxWidth()
+			.focusable(interactionSource = interactionSource)
 			.padding(start = 48.dp, end = 48.dp, top = 27.dp, bottom = 12.dp),
 	) {
 		Column(modifier = Modifier.weight(1f)) {
@@ -415,7 +447,13 @@ fun TorrentDetailsHeader(
 				}
 				Column(
 					verticalArrangement = Arrangement.spacedBy(Tokens.Space.spaceSm),
-					modifier = Modifier.weight(1f),
+					modifier = Modifier
+						.weight(1f)
+						.background(
+							color = if (focused) JellyfinTheme.colorScheme.listButtonFocused.copy(alpha = 0.7f) else Color.Transparent,
+							shape = JellyfinTheme.shapes.small,
+						)
+						.padding(Tokens.Space.spaceSm),
 					content = body,
 				)
 			}
@@ -490,6 +528,70 @@ fun TorrentBadge(
 	)
 }
 
+/**
+ * What can be done with a version or a download, as a menu next to it: start it (through the incomplete folder, or
+ * streaming straight into the library), stop or resume it, or delete it with or without its files.
+ */
+@Composable
+fun TorrentActionsMenu(
+	expanded: Boolean,
+	onDismissRequest: () -> Unit,
+	download: DownloadDto?,
+	onStopped: (stopped: Boolean) -> Unit,
+	onDelete: (deleteFiles: Boolean) -> Unit,
+	alignment: Alignment = Alignment.BottomEnd,
+	onDownload: ((streaming: Boolean) -> Unit)? = null,
+	onOpen: (() -> Unit)? = null,
+) {
+	Popover(
+		expanded = expanded,
+		onDismissRequest = onDismissRequest,
+		alignment = alignment,
+	) {
+		PopoverMenu {
+			@Composable
+			fun item(label: Int, action: () -> Unit) = PopoverMenuItem(
+				onClick = {
+					onDismissRequest()
+					action()
+				},
+			) {
+				Text(stringResource(label))
+			}
+
+			if (onOpen != null) item(R.string.torrents_open) { onOpen() }
+			if (download == null && onDownload != null) {
+				item(R.string.torrents_download) { onDownload(false) }
+				item(R.string.torrents_download_streaming) { onDownload(true) }
+			}
+			if (download != null) {
+				if (download.isPaused) item(R.string.torrents_resume) { onStopped(false) }
+				else if (download.isActive) item(R.string.torrents_stop) { onStopped(true) }
+				item(R.string.torrents_delete_keep_files) { onDelete(false) }
+				item(R.string.torrents_delete_with_files) { onDelete(true) }
+			}
+		}
+	}
+}
+
+/** One line on where a download stands: progress, speed and time left, or its final state. */
+@Composable
+fun torrentDownloadStatus(download: DownloadDto): String {
+	val percent = String.format(Locale.US, "%.0f%%", download.progress * 100)
+	return when (download.state) {
+		DownloadDto.STATE_COMPLETED -> stringResource(R.string.torrents_downloaded)
+		DownloadDto.STATE_QUEUED -> stringResource(R.string.torrents_state_queued)
+		DownloadDto.STATE_PAUSED -> stringResource(R.string.torrents_state_paused, percent)
+		DownloadDto.STATE_DOWNLOADING -> listOfNotNull(
+			percent,
+			"${formatBytes(download.dlSpeed)}/s",
+			formatEta(download.etaSeconds)?.let { stringResource(R.string.torrents_eta, it) },
+		).joinToString(" · ")
+
+		else -> download.error ?: download.state
+	}
+}
+
 /** Buttons that are transparent until focused or active, like the buttons in the main toolbar. */
 @Composable
 fun TorrentToggleButtons(content: @Composable () -> Unit) {
@@ -499,28 +601,48 @@ fun TorrentToggleButtons(content: @Composable () -> Unit) {
 	)
 }
 
+/**
+ * A filter button. The selected one keeps a check mark and its own color, so it stays recognisable while it has focus too.
+ * [count] is how many results choosing it would leave.
+ */
 @Composable
 fun TorrentToggleButton(
 	text: String,
 	selected: Boolean,
 	onClick: () -> Unit,
 	modifier: Modifier = Modifier,
+	count: Int? = null,
 ) {
 	Button(
 		onClick = onClick,
-		modifier = modifier,
+		modifier = modifier.alpha(if (count == 0 && !selected) EMPTY_FILTER_ALPHA else 1f),
 		colors = if (selected) {
 			ButtonDefaults.colors(
-				containerColor = JellyfinTheme.colorScheme.buttonActive,
-				contentColor = JellyfinTheme.colorScheme.onButtonActive,
+				containerColor = JellyfinTheme.colorScheme.badge,
+				contentColor = Color.White,
 			)
 		} else {
 			ButtonDefaults.colors()
 		},
 	) {
+		if (selected) {
+			Icon(
+				imageVector = ImageVector.vectorResource(R.drawable.ic_check),
+				contentDescription = null,
+				modifier = Modifier.size(14.dp),
+			)
+			Spacer(Modifier.width(6.dp))
+		}
 		Text(text)
+		if (count != null) {
+			Spacer(Modifier.width(6.dp))
+			Text(count.toString(), fontSize = 11.sp, modifier = Modifier.alpha(COUNT_ALPHA))
+		}
 	}
 }
+
+private const val EMPTY_FILTER_ALPHA = 0.45f
+private const val COUNT_ALPHA = 0.7f
 
 @Composable
 fun TorrentProgressBar(progress: Float, modifier: Modifier = Modifier) {
@@ -548,7 +670,9 @@ fun TorrentSettingsDialog(
 	initialUsername: String,
 	initialPassword: String,
 	initialTmdbKey: String,
-	onSave: (url: String, username: String, password: String, tmdbKey: String) -> Unit,
+	initialIncompletePath: String,
+	defaultIncompletePath: String,
+	onSave: (url: String, username: String, password: String, tmdbKey: String, incompletePath: String) -> Unit,
 	onDismissRequest: () -> Unit,
 ) {
 	SettingsDialog(visible = visible, onDismissRequest = onDismissRequest) {
@@ -556,6 +680,7 @@ fun TorrentSettingsDialog(
 		var username by rememberSaveable { mutableStateOf(initialUsername) }
 		var password by rememberSaveable { mutableStateOf(initialPassword) }
 		var tmdbKey by rememberSaveable { mutableStateOf(initialTmdbKey) }
+		var incompletePath by rememberSaveable { mutableStateOf(initialIncompletePath) }
 
 		Column(
 			verticalArrangement = Arrangement.spacedBy(Tokens.Space.spaceXs),
@@ -592,8 +717,14 @@ fun TorrentSettingsDialog(
 				value = tmdbKey,
 				onValueChange = { tmdbKey = it },
 			)
+			TorrentTextInput(
+				label = stringResource(R.string.torrents_incomplete_folder),
+				value = incompletePath,
+				onValueChange = { incompletePath = it },
+				placeholder = defaultIncompletePath,
+			)
 			ListButton(
-				onClick = { onSave(url, username, password, tmdbKey) },
+				onClick = { onSave(url, username, password, tmdbKey, incompletePath) },
 				leadingContent = { Icon(ImageVector.vectorResource(R.drawable.ic_check), contentDescription = null) },
 				headingContent = { Text(stringResource(R.string.lbl_save)) },
 			)
