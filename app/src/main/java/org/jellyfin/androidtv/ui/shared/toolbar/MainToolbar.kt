@@ -49,6 +49,7 @@ enum class MainToolbarActiveButton {
 	User,
 	Home,
 	Search,
+	Torrents,
 
 	None,
 }
@@ -150,6 +151,15 @@ private fun MainToolbar(
 						},
 						colors = if (activeButton == MainToolbarActiveButton.Search) activeButtonColors else ButtonDefaults.colors(),
 						content = { Text(stringResource(R.string.lbl_search)) }
+					)
+					Button(
+						onClick = {
+							if (activeButton != MainToolbarActiveButton.Torrents) {
+								navigationRepository.navigate(Destinations.torrents)
+							}
+						},
+						colors = if (activeButton == MainToolbarActiveButton.Torrents) activeButtonColors else ButtonDefaults.colors(),
+						content = { Text(stringResource(R.string.lbl_torrents)) }
 					)
 				}
 			}

@@ -1,5 +1,6 @@
 package org.jellyfin.androidtv.ui.composable.item
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,30 +10,37 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.preference.UserPreferences
 import org.jellyfin.androidtv.preference.constant.WatchedIndicatorBehavior
 import org.jellyfin.androidtv.ui.base.Badge
 import org.jellyfin.androidtv.ui.base.Icon
+import org.jellyfin.androidtv.ui.base.JellyfinTheme
 import org.jellyfin.androidtv.ui.base.Seekbar
 import org.jellyfin.androidtv.ui.base.Text
 import org.jellyfin.androidtv.ui.composable.rememberPlayerProgress
 import org.jellyfin.androidtv.ui.composable.rememberQueueEntry
+import org.jellyfin.androidtv.ui.torrents.TorrentDownloadsRepository
+import org.jellyfin.androidtv.ui.torrents.TorrentProgressBar
 import org.jellyfin.design.Tokens
 import org.jellyfin.playback.core.model.PlayState
 import org.jellyfin.playback.jellyfin.queue.baseItem
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.koin.compose.koinInject
+import java.util.Locale
 
 @Composable
 @Stable
@@ -59,6 +67,10 @@ fun ItemCardBaseItemOverlay(
 		verticalArrangement = Arrangement.spacedBy(Tokens.Space.spaceXs)
 	) {
 		ProgressIndicator(
+			item = item,
+		)
+
+		TorrentDownloadIndicator(
 			item = item,
 		)
 
@@ -167,5 +179,30 @@ private fun ProgressIndicator(
 					.height(4.dp)
 			)
 		}
+	}
+}
+
+/** Shows torrent download progress on library items that are still downloading. */
+@Composable
+private fun TorrentDownloadIndicator(
+	item: BaseItemDto,
+	modifier: Modifier = Modifier,
+) {
+	val repository = koinInject<TorrentDownloadsRepository>()
+	val downloads by repository.activeDownloads.collectAsState()
+	val download = remember(item.id, downloads) { repository.findFor(item, downloads) } ?: return
+
+	Column(
+		modifier = modifier
+			.fillMaxWidth()
+			.background(JellyfinTheme.colorScheme.scrim, RoundedCornerShape(4.dp))
+			.padding(Tokens.Space.spaceXs),
+		verticalArrangement = Arrangement.spacedBy(2.dp),
+	) {
+		Text(
+			text = String.format(Locale.US, "%.0f%%", download.progress * 100),
+			fontSize = 11.sp,
+		)
+		TorrentProgressBar(progress = download.progress.toFloat())
 	}
 }
