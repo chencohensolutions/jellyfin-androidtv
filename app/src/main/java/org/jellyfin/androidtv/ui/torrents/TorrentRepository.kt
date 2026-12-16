@@ -230,6 +230,8 @@ class TorrentRepository(
 
 	suspend fun person(id: Int) = tmdb.person(id)
 
+	suspend fun withoutShortFilms(credits: List<CreditDto>) = tmdb.withoutShortFilms(credits)
+
 	// Jellyfin library: which titles are already there, and watched
 
 	private val _library = MutableStateFlow<Map<String, LibraryStatus>>(emptyMap())

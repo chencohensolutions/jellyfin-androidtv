@@ -302,6 +302,37 @@ class TmdbClient(
 	}
 
 	private val personCache = ConcurrentHashMap<Int, PersonDetailsDto>()
+	private val runtimeCache = ConcurrentHashMap<Int, Int>()
+
+	/**
+	 * Drops short films (movies of [SHORT_FILM_MAX_MINUTES] or less, the Academy's definition) from [credits].
+	 * Credits don't carry a runtime, so each movie's is looked up; TV shows and movies with no known runtime are kept.
+	 */
+	suspend fun withoutShortFilms(credits: List<CreditDto>): List<CreditDto> = coroutineScope {
+		val semaphore = Semaphore(RELEASE_CHECK_PARALLELISM)
+		credits.map { credit ->
+			async<CreditDto?> {
+				if (credit.info.mediaType != TorrentMovieDto.TYPE_MOVIE) {
+					credit
+				} else {
+					val runtime = semaphore.withPermit { movieRuntime(credit.info.id) }
+					credit.takeUnless { runtime in 1..SHORT_FILM_MAX_MINUTES }
+				}
+			}
+		}.awaitAll().filterNotNull()
+	}
+
+	private suspend fun movieRuntime(id: Int): Int {
+		runtimeCache[id]?.let { return it }
+		detailsCache["${TorrentMovieDto.TYPE_MOVIE}|$id"]?.let { return it.runtimeMinutes }
+		val result = runCatching { json.decodeFromString<RawRuntime>(get("/movie/$id", emptyMap())).runtime }
+		// Network errors aren't cached, so the next load can retry.
+		result.getOrNull()?.let { runtimeCache[id] = it }
+		return result.getOrDefault(0)
+	}
+
+	@Serializable
+	private data class RawRuntime(val runtime: Int = 0)
 
 	private fun RawCredit.toInfo(type: String): TmdbInfo {
 		val isTv = type == TorrentMovieDto.TYPE_TV
@@ -418,6 +449,7 @@ class TmdbClient(
 		const val NEW_DIGITAL_DAYS = 42L
 		const val NEW_SHOW_DAYS = 365L
 		const val RELEASE_CHECK_PARALLELISM = 6
+		const val SHORT_FILM_MAX_MINUTES = 40
 		const val MAX_WRITERS = 6
 		const val MAX_PRODUCERS = 5
 		const val MAX_PRODUCER_CREDITS = 5
