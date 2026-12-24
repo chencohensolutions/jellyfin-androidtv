@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.api.client.extensions.libraryApi
@@ -177,6 +178,7 @@ class TorrentRepository(
 				seeds = result.nbSeeders,
 				leechers = result.nbLeechers,
 				engine = result.engineName?.takeIf { it.isNotBlank() } ?: result.siteUrl.removePrefix("https://").removePrefix("http://"),
+				searchPlugin = result.engineName?.takeIf { it.isNotBlank() },
 				parsed = info.copy(type = type),
 				episode = ReleaseParser.episodeLabel(info),
 				movieKey = itemKey(type, info, match),
@@ -340,12 +342,34 @@ class TorrentRepository(
 		}
 		qbit.addTorrent(
 			link = torrent.link,
+			searchPlugin = torrent.searchPlugin,
 			savePath = savePath,
 			incompletePath = if (streaming) null else incompleteFolder.trim().ifEmpty { defaultIncompleteFolder() },
 			category = CATEGORY,
 			tags = listOf(TAG_PREFIX + torrent.id, if (item.isTv) TAG_TV else TAG_MOVIE),
 		)
 		_downloads.value = fetchDownloads()
+		if (!QbitClient.isMagnet(torrent.link)) awaitAdded(torrent)
+	}
+
+	/**
+	 * qBittorrent accepts a link before fetching it and reports a failed fetch only in its own log, so wait for the
+	 * torrent to show up and fail when it doesn't.
+	 */
+	private suspend fun awaitAdded(torrent: TorrentDto) {
+		val added = withTimeoutOrNull(ADD_TIMEOUT) {
+			while (_downloads.value.none { it.torrentId == torrent.id }) {
+				delay(ADD_POLL)
+				_downloads.value = fetchDownloads()
+			}
+			true
+		}
+		if (added == null) {
+			throw QbitException(
+				"qBittorrent did not add this torrent. ${torrent.engine ?: "The site"} may not have returned a valid " +
+					"torrent, or it is already in qBittorrent. Try another version.",
+			)
+		}
 	}
 
 	suspend fun setDownloadStopped(download: DownloadDto, stopped: Boolean) {
@@ -522,6 +546,8 @@ class TorrentRepository(
 		private const val STOP_TIMEOUT_MS = 10_000L
 		private val SEARCH_POLL = 1.5.seconds
 		private val SEARCH_TIMEOUT = 60.seconds
+		private val ADD_POLL = 1.5.seconds
+		private val ADD_TIMEOUT = 45.seconds
 		private val DISCOVER_CACHE = 6.hours
 		private val LIBRARY_CACHE = 5.minutes
 		private val SEARCH_UNSAFE = Regex("[^\\p{L}\\p{N}']+")

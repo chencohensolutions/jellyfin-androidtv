@@ -104,9 +104,13 @@ class QbitClient(
 	 * With an [incompletePath] the data is kept there until the download is complete and only then moved, so nothing
 	 * half-downloaded shows up in [savePath]. Without one it downloads straight into [savePath], in playback order
 	 * and with the first and last pieces first, so the file can be played while it downloads.
+	 *
+	 * [searchPlugin] is the search plugin that found [link]. Links that aren't magnets often lead to a page or a
+	 * protected file that only the plugin can turn into a torrent, so qBittorrent is told to fetch them through it.
 	 */
 	suspend fun addTorrent(
 		link: String,
+		searchPlugin: String?,
 		savePath: String?,
 		incompletePath: String?,
 		category: String,
@@ -115,6 +119,7 @@ class QbitClient(
 		val streaming = incompletePath.isNullOrBlank()
 		val params = buildMap {
 			put("urls", link)
+			if (!searchPlugin.isNullOrBlank() && !isMagnet(link)) put("downloader", searchPlugin)
 			put("category", category)
 			put("tags", tags.joinToString(","))
 			// Files go straight into the Jellyfin-named folder, without the torrent's own subfolder.
@@ -254,6 +259,8 @@ class QbitClient(
 		private val SID_REGEX = Regex("^\\s*[^=;\\s]*SID[^=;\\s]*=[^;]+")
 
 		private fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
+
+		fun isMagnet(link: String) = link.trimStart().startsWith("magnet:", ignoreCase = true)
 
 		/** Adds http:// when missing and strips trailing slashes. */
 		fun normalizeUrl(url: String): String {
