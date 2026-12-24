@@ -251,7 +251,7 @@ class TorrentsViewModel(
 	/** [streaming] downloads straight into the library, in playback order, instead of through the incomplete folder. */
 	fun download(item: TorrentMovieDto, torrent: TorrentDto, streaming: Boolean) {
 		if (torrent.id in _state.value.pendingDownloads) return
-		_state.update { it.copy(pendingDownloads = it.pendingDownloads + torrent.id) }
+		_state.update { it.copy(pendingDownloads = it.pendingDownloads + torrent.id, error = null) }
 		viewModelScope.launch {
 			try {
 				repository.startDownload(item, torrent, streaming, incompletePath)

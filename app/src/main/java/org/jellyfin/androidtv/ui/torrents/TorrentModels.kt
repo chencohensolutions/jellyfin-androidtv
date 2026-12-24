@@ -155,6 +155,8 @@ data class TorrentDto(
 	val seeds: Int = 0,
 	val leechers: Int = 0,
 	val engine: String? = null,
+	/** Name of the qBittorrent search plugin that found it; null when unknown. */
+	val searchPlugin: String? = null,
 	val parsed: ParsedInfo = ParsedInfo(),
 	/** "S01E02", "S01" for a season pack, null for movies. */
 	val episode: String? = null,
